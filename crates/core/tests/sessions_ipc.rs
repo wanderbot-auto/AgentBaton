@@ -625,18 +625,38 @@ fn discard_task_message_rejects_late_send_and_allows_a_fresh_key() {
     let first = result(fixture.server.request(discarded.clone()));
     assert_eq!(first["state"], "discarded");
     assert_eq!(result(fixture.server.request(discarded)), first);
-    assert_eq!(fixture.server.request(send.clone())["error"]["code"], "TASK_MESSAGE_DISCARDED");
+    assert_eq!(
+        fixture.server.request(send.clone())["error"]["code"],
+        "TASK_MESSAGE_DISCARDED"
+    );
 
     send["idempotency_key"] = json!(fresh_key);
     result(agentbaton_core::ipc::send_session_with_receipt_recovery(runtime, send).unwrap());
-    let resolved = agentbaton_core::ipc::resolve_saved_task_message(runtime, ready["id"].as_str().unwrap(), &fresh_key).unwrap();
+    let resolved = agentbaton_core::ipc::resolve_saved_task_message(
+        runtime,
+        ready["id"].as_str().unwrap(),
+        &fresh_key,
+    )
+    .unwrap();
     let agentbaton_core::sessions::TaskMessageResolution::Committed { receipt } = resolved else {
         panic!("The occupied key must resolve the committed turn");
     };
     assert_eq!(receipt.text, text);
-    agentbaton_core::ipc::acknowledge_task_message(runtime, &receipt.session_id, &fresh_key).unwrap();
-    let records = result(fixture.server.request(json!({"method":"events.subscribe","params":{"cursor":0,"limit":500}})));
-    let messages = records["events"].as_array().unwrap().iter().filter(|event| event["kind"] == "session.message_queued" && event["aggregate_id"] == ready["id"]).collect::<Vec<_>>();
+    agentbaton_core::ipc::acknowledge_task_message(runtime, &receipt.session_id, &fresh_key)
+        .unwrap();
+    let records = result(
+        fixture
+            .server
+            .request(json!({"method":"events.subscribe","params":{"cursor":0,"limit":500}})),
+    );
+    let messages = records["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| {
+            event["kind"] == "session.message_queued" && event["aggregate_id"] == ready["id"]
+        })
+        .collect::<Vec<_>>();
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0]["payload"]["turn_id"], receipt.turn_id);
     for index in 0..110 {
@@ -645,9 +665,16 @@ fn discard_task_message_rejects_late_send_and_allows_a_fresh_key() {
     let mut history = json!({"method":"sessions.history","params":{"task_id":ready["task_id"],"session_id":ready["id"],"limit":100}});
     let scoped = result(fixture.server.request(history.clone()));
     assert_eq!(scoped["session_id"], ready["id"]);
-    assert!(scoped["events"].as_array().unwrap().iter().any(|entry| entry["payload"]["turn_id"] == receipt.turn_id));
+    assert!(scoped["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["payload"]["turn_id"] == receipt.turn_id));
     history["params"]["task_id"] = json!("another-task");
-    assert_eq!(fixture.server.request(history)["error"]["code"], "NOT_FOUND");
+    assert_eq!(
+        fixture.server.request(history)["error"]["code"],
+        "NOT_FOUND"
+    );
 }
 
 #[test]

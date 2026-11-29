@@ -1997,10 +1997,13 @@ pub fn recover_task_messages(runtime_dir: &Path) -> Result<Value> {
             recovered.push(receipt);
         } else {
             pending.push(intent.session_id.clone());
-            pending_requests.push(json!({"session_id":intent.session_id,"request_key":intent.request_key}));
+            pending_requests
+                .push(json!({"session_id":intent.session_id,"request_key":intent.request_key}));
         }
     }
-    Ok(json!({"pending_sessions": pending, "pending_requests": pending_requests, "recovered": recovered}))
+    Ok(
+        json!({"pending_sessions": pending, "pending_requests": pending_requests, "recovered": recovered}),
+    )
 }
 
 /// Derive the start key from the authorized selection so an identical desktop
@@ -2010,9 +2013,12 @@ pub fn start_task_with_receipt_recovery(
     request: Value,
     revision: u64,
 ) -> Value {
-    let key = format!("desktop-start:{}", agentbaton_workspaces::validation::sha256(
-        json!([revision, request]).to_string().as_bytes()
-    ));
+    let key = format!(
+        "desktop-start:{}",
+        agentbaton_workspaces::validation::sha256(
+            json!([revision, request]).to_string().as_bytes()
+        )
+    );
     let mut frame = json!({"method":"tasks.start","params":request,"expected_revision":revision,"idempotency_key":key});
     let response = call(runtime_dir, frame.clone()).unwrap_or_else(
         |error| json!({"request_id":null,"error":error,"revision":0,"warnings":[]}),
