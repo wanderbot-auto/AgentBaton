@@ -63,13 +63,7 @@ async fn call(runtime: &Runtime, command: Value, connect: bool) -> Result<Value,
     let directory = runtime.directory.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if connect {
-            let mut snapshot = ensure_daemon(&directory)?;
-            snapshot["result"]["task_message_recovery"] =
-                match ipc::recover_task_messages(&directory) {
-                    Ok(recovery) => recovery,
-                    Err(error) => json!({"error":error.code}),
-                };
-            return Ok(snapshot);
+            return Ok(snapshot_with_message_recovery(&directory, ensure_daemon(&directory)?));
         }
         // Preserve side-effect uncertainty across the Tauri bridge. A failed
         // write transport is not proof that the daemon did not commit it.
@@ -182,13 +176,41 @@ async fn background_service_disable(
 }
 
 #[tauri::command]
-async fn system_snapshot(runtime: tauri::State<'_, Runtime>) -> Result<Value, String> {
+async fn system_connect(runtime: tauri::State<'_, Runtime>) -> Result<Value, String> {
     call(
         &runtime,
         json!({"method":"system.snapshot","params":{}}),
         true,
     )
     .await
+}
+
+fn snapshot_with_message_recovery(runtime: &Path, mut snapshot: Value) -> Value {
+    snapshot["result"]["task_message_recovery"] = match ipc::recover_task_messages(runtime) {
+        Ok(recovery) => recovery,
+        Err(error) => json!({"error":error.code}),
+    };
+    snapshot
+}
+
+#[tauri::command]
+async fn system_snapshot(runtime: tauri::State<'_, Runtime>) -> Result<Value, String> {
+    let directory = runtime.directory.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = match ipc::call(&directory, json!({"method":"system.snapshot","params":{}})) {
+            Ok(snapshot) => snapshot,
+            Err(_) if requires_start(&directory)? => return Ok(json!({
+                "error":agentbaton_core::CoreError::new("BACKGROUND_OFFLINE","Local daemon socket is unavailable"),
+                "warnings":[],
+            })),
+            Err(error) => return Err(error.to_string()),
+        };
+        if let Some(error) = snapshot.get("error") {
+            return Err(error.to_string());
+        }
+        require_current_database_schema(&snapshot)?;
+        Ok(snapshot_with_message_recovery(&directory, snapshot))
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -924,6 +946,31 @@ async fn sessions_create(
 }
 
 #[tauri::command]
+async fn tasks_start(
+    runtime: tauri::State<'_, Runtime>,
+    task_id: String,
+    expected_revision: u64,
+    workspace_id: String,
+    connection_id: String,
+    grant_id: String,
+) -> Result<Value, String> {
+    let directory = runtime.directory.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ipc::start_task_with_receipt_recovery(&directory, json!({"task_id":task_id,"workspace_id":workspace_id,"connection_id":connection_id,"grant_id":grant_id}), expected_revision)
+    }).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn sessions_history(
+    runtime: tauri::State<'_, Runtime>,
+    task_id: String,
+    session_id: String,
+    before: Option<u64>,
+) -> Result<Value, String> {
+    call(&runtime, json!({"method":"sessions.history","params":{"task_id":task_id,"session_id":session_id,"before":before,"limit":100}}), false).await
+}
+
+#[tauri::command]
 async fn sessions_send(
     runtime: tauri::State<'_, Runtime>,
     session_id: String,
@@ -956,6 +1003,35 @@ async fn task_message_acknowledge(
     })
     .await
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn task_message_resolve(
+    runtime: tauri::State<'_, Runtime>,
+    session_id: String,
+    request_key: String,
+) -> Result<Value, String> {
+    let directory = runtime.directory.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use agentbaton_core::sessions::TaskMessageResolution;
+        match ipc::resolve_saved_task_message(&directory, &session_id, &request_key) {
+            Ok(TaskMessageResolution::Committed { .. }) =>
+                json!({"result":{"state":"committed"},"warnings":[]}),
+            Ok(TaskMessageResolution::Discarded { .. }) =>
+                json!({"result":{"state":"discarded"},"warnings":[]}),
+            Err(error) => json!({"error":error,"warnings":[]}),
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn tasks_page(
+    runtime: tauri::State<'_, Runtime>,
+    before: String,
+) -> Result<Value, String> {
+    call(&runtime, json!({"method":"tasks.page","params":{"before":before,"limit":100}}), false).await
 }
 
 #[tauri::command]
@@ -2517,9 +2593,12 @@ pub fn dispatch_production(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         validations_run,
         validation_policies_revoke,
         system_snapshot,
+        system_connect,
         background_status,
         background_hide_ui,
         tasks_create,
+        tasks_start,
+        tasks_page,
         tasks_cancel,
         events_subscribe,
         tasks_history,
@@ -2579,9 +2658,11 @@ pub fn dispatch_production(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         conversations_cancel,
         sessions_list,
         sessions_get,
+        sessions_history,
         sessions_create,
         sessions_send,
         task_message_acknowledge,
+        task_message_resolve,
         sessions_cancel
     ];
     handler(invoke)

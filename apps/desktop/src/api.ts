@@ -63,11 +63,13 @@ export interface TaskMessageReceipt {
   request_key: string;
   text: string;
 }
+export type PendingTaskMessage = { session_id: string; request_key: string };
 export type TaskMessageRecovery =
-  | { pending_sessions: string[]; recovered: TaskMessageReceipt[] }
+  | { pending_sessions: string[]; pending_requests?: PendingTaskMessage[]; recovered: TaskMessageReceipt[] }
   | { error: string };
 export interface Snapshot {
   tasks: Task[];
+  tasks_next_cursor?: string | null;
   sequence: number;
   api_version: number;
   database_schema_version: number;
@@ -104,6 +106,26 @@ export async function request<T>(command: string, args?: Record<string, unknown>
 export const acknowledgeTaskMessage = (sessionId: string, requestKey: string) =>
   request<null>('task_message_acknowledge', { sessionId, requestKey });
 
+export async function resolveTaskMessage(pending: PendingTaskMessage) {
+  const result = await request<{ state: 'discarded' | 'committed' }>('task_message_resolve', {
+    sessionId: pending.session_id, requestKey: pending.request_key,
+  });
+  if (result?.state !== 'discarded' && result?.state !== 'committed') throw new Error('Invalid message recovery result');
+  return result.state;
+}
+
+function checkedTaskPage(tasks: Task[], sequence: number, next: string | null | undefined) {
+  if (!Array.isArray(tasks) || !Number.isSafeInteger(sequence) || sequence < 0
+    || tasks.some(task => typeof task?.id !== 'string' || !task.id)
+    || new Set(tasks.map(task => task.id)).size !== tasks.length
+    || (next != null && (typeof next !== 'string' || !next || tasks.at(-1)?.id !== next))) {
+    throw new Error('Invalid task page projection');
+  }
+  if (tasks.some(task => task.state === 'accepted' && (!taskHasAcceptanceProjection(task) || task.acceptance_sequence! > sequence))) {
+    throw new Error('Invalid accepted Task projection');
+  }
+}
+
 export const api = {
   taskGet: async (taskId: string) => {
     const selected = validateTaskGetId(taskId);
@@ -113,7 +135,26 @@ export const api = {
     const selected = validateTaskGitWorkspacePreparation(selection, idempotencyKey);
     return parseTaskWorkspaceBindingView(await request<unknown>('workspaces_prepare_task_git', { selection: selected, idempotencyKey }), selected, idempotencyKey);
   },
-  snapshot: async () => {const value=await request<Snapshot>('system_snapshot');if(value.api_version!==1||value.database_schema_version!==19||!Array.isArray(value.tasks)||!Number.isSafeInteger(value.sequence)||value.sequence<0)throw new Error('Unsupported database schema or snapshot contract');if(value.tasks.some(task=>task.state==='accepted'&&(!taskHasAcceptanceProjection(task)||!Number.isSafeInteger(value.sequence)||task.acceptance_sequence!>value.sequence)))throw new Error('Invalid accepted Task projection');return value;},
+  snapshot: async (observeOnly = false) => {
+    let value: Snapshot;
+    try {
+      value = await request<Snapshot>('system_snapshot');
+    } catch (error) {
+      if (observeOnly || !(error instanceof DaemonError) || error.code !== 'BACKGROUND_OFFLINE') throw error;
+      value = await request<Snapshot>('system_connect');
+    }
+    if (value?.api_version !== 1 || value.database_schema_version !== 19) throw new Error('Unsupported database schema or snapshot contract');
+    checkedTaskPage(value.tasks, value.sequence, value.tasks_next_cursor);
+    return value;
+  },
+  tasksPage: async (before: string) => {
+    const page = await request<{ tasks: Task[]; next_cursor: string | null; sequence: number }>('tasks_page', { before });
+    checkedTaskPage(page.tasks, page.sequence, page.next_cursor);
+    if (page.next_cursor === undefined || page.tasks.length > 100 || page.tasks.some(task => task.id === before)) {
+      throw new Error('Invalid task page');
+    }
+    return page;
+  },
   create: (goal: string, idempotencyKey: string, projectId?: string) => request<Task>('tasks_create', { goal, idempotencyKey, ...(projectId ? { projectId } : {}) }),
   cancel: (task: Task, idempotencyKey: string) => request<Task>('tasks_cancel', { taskId: task.id, expectedRevision: task.revision, idempotencyKey }),
   events: (cursor: number) => request<EventBatch>('events_subscribe', { cursor, limit: 100 }),
