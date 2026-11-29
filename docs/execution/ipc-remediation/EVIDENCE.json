@@ -1,0 +1,26 @@
+{
+  "base": "c87a3e83207f2a651d0cbd9da2e3e16608272ad4",
+  "environment": "local Darwin arm64, cargo 1.91.1, locked dependencies, isolated SQLite and Unix sockets",
+  "evidence_scope": "IPC-03 Store and native client journal, existing task-message and task-start IPC regression",
+  "runs": [
+    {
+      "command": "bash scripts/collab.sh run -- cargo test --locked --offline -p agentbaton-core --test task_message_resolution",
+      "first_attempt": "2 passed, 1 failed: restart recovery increments the generated ready session revision from 5 to 6",
+      "rerun": "3 passed after separating the pre-restart and post-recovery fixture baselines"
+    },
+    {
+      "command": "cargo test --locked --offline -p agentbaton-core --lib client_recovery_journal -- --test-threads=1",
+      "result": "29 passed"
+    },
+    {
+      "command": "cargo test --locked --offline -p agentbaton-core --test sessions_ipc task_message -- --test-threads=1",
+      "result": "2 passed, including the standalone child fixture entry"
+    },
+    {
+      "command": "cargo test --locked --offline -p agentbaton-core --test sessions_ipc ordinary_task_start -- --test-threads=1",
+      "result": "4 passed"
+    }
+  ],
+  "review": "Independent source review and follow-up approved the storage and journal patch after a correction for cleanup errors. Frontend exact-key cache invalidation remains open.",
+  "open_verification": "New discard IPC command and desktop flow are pending. Existing genuine IPC calls were exercised with generated local test programs."
+}
