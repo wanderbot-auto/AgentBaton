@@ -42,6 +42,9 @@ use uuid::Uuid;
 
 #[path = "sessions_owned_stop.rs"]
 mod owned_stop;
+#[path = "task_message_resolution.rs"]
+mod task_message_resolution;
+pub use task_message_resolution::{TaskMessageReceipt, TaskMessageResolution};
 #[path = "sessions_planning.rs"]
 pub(crate) mod planning;
 use owned_stop::{CompletedTurnProof, RetainedReceipt};
@@ -1436,34 +1439,6 @@ impl Store {
             .transpose()
     }
 
-    pub(crate) fn recover_saved_task_message(
-        &self,
-        intent: &crate::client_recovery_journal::TaskMessageIntent,
-    ) -> Result<Value> {
-        intent.validate()?;
-        self.require_ordinary_session(&intent.session_id)?;
-        self.require_manual_turn_key(&intent.session_id, &intent.request_key)?;
-        let Some((turn_id, payload)) =
-            session_turn_record(&self.conn, &intent.session_id, &intent.request_key)?
-        else {
-            return Ok(Value::Null);
-        };
-        let payload: Value = decode(&payload)?;
-        let text = payload["text"].as_str().ok_or_else(turn_key_conflict)?;
-        if payload["expected_revision"].as_u64() != Some(intent.expected_revision)
-            || agentbaton_workspaces::validation::sha256(text.as_bytes()) != intent.text_sha256
-        {
-            return Err(turn_key_conflict());
-        }
-        let session = session_from(&self.conn, &intent.session_id)?;
-        Ok(json!({
-            "session_id": session.id,
-            "task_id": session.task_id,
-            "turn_id": turn_id,
-            "text": text,
-        }))
-    }
-
     fn require_ordinary_session(&self, id: &str) -> Result<()> {
         if crate::goal_store::owns_session(&self.conn, id)?
             || crate::factory::owns_session(&self.conn, id)?
@@ -1641,6 +1616,9 @@ impl Store {
             .map_err(db_error)?;
         if recorded_session_turn(&tx, id, text, revision, key)?.is_some() {
             return Ok((session_from(&tx, id)?, false));
+        }
+        if !goal && !factory {
+            task_message_resolution::check_discarded_send(&tx, id, key, revision, text)?;
         }
         let mut session = session_from(&tx, id)?;
         if session.revision != revision {

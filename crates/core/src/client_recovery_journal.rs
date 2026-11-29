@@ -1,5 +1,5 @@
 //! Durable client intent only: never includes configuration bodies or authority.
-use crate::CoreError;
+use crate::{sessions::TaskMessageResolution, CoreError};
 use fs2::FileExt;
 use rustix::fs::{fstat, openat, renameat, statat, AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ pub use host_registration_recovery::{
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct TaskMessageIntent {
+pub struct TaskMessageIntent {
     pub session_id: String,
     pub request_key: String,
     pub expected_revision: u64,
@@ -425,6 +425,41 @@ impl ClientRecoveryJournal {
         Ok(true)
     }
 
+    /// Resolve the exact pending message previously shown to the user. Keep the
+    /// native lock through reconciliation so another desktop cannot replace it.
+    /// Only a matching daemon discard permits removal without a read receipt.
+    pub fn resolve_task_message(
+        &self,
+        session_id: &str,
+        request_key: &str,
+        resolve: impl FnOnce(&TaskMessageIntent) -> Result<TaskMessageResolution>,
+    ) -> Result<TaskMessageResolution> {
+        let mut messages = self.task_messages()?;
+        let intent = messages
+            .entries()
+            .iter()
+            .find(|intent| intent.session_id == session_id && intent.request_key == request_key)
+            .ok_or_else(task_message_recovery_required)?;
+        let result = resolve(intent)?;
+        match &result {
+            TaskMessageResolution::Discarded { intent: discarded } if discarded == intent => {
+                messages.clear(session_id).map_err(|mut error| {
+                    error.side_effect_state = "confirmed".into();
+                    error.message = "The daemon confirmed discard; refresh the pending message journal before sending again".into();
+                    error
+                })?;
+            }
+            TaskMessageResolution::Committed { receipt }
+                if receipt.session_id == intent.session_id
+                    && valid_uuid(&receipt.task_id)
+                    && valid_uuid(&receipt.turn_id)
+                    && agentbaton_workspaces::validation::sha256(receipt.text.as_bytes())
+                        == intent.text_sha256 => {}
+            _ => return Err(task_message_recovery_required()),
+        }
+        Ok(result)
+    }
+
     pub(crate) fn task_messages(&self) -> Result<TaskMessageJournal<'_>> {
         let lock = self.lock_file(MESSAGE_LOCK)?;
         let entries: Vec<TaskMessageIntent> = self.read_entries(MESSAGE_JOURNAL)?;
@@ -516,6 +551,111 @@ mod tests {
             operation: ManagedCreationOperation::Replace,
         }
     }
+    #[test]
+    fn only_an_exact_discard_clears_the_pending_task_message() {
+        let (dir, journal) = fixture();
+        let intent = TaskMessageIntent {
+            session_id: Uuid::new_v4().to_string(),
+            request_key: Uuid::new_v4().to_string(),
+            expected_revision: 1,
+            text_sha256: agentbaton_workspaces::validation::sha256(b"fixture"),
+        };
+        journal
+            .task_messages()
+            .unwrap()
+            .reserve(intent.clone())
+            .unwrap();
+        let other = ClientRecoveryJournal::new(dir.path()).unwrap();
+        assert_eq!(
+            other
+                .resolve_task_message(&intent.session_id, &Uuid::new_v4().to_string(), |_| panic!(
+                    "stale selection reached Core"
+                ))
+                .unwrap_err()
+                .code,
+            "TASK_MESSAGE_RECOVERY_REQUIRED"
+        );
+        assert!(other
+            .resolve_task_message(&intent.session_id, &intent.request_key, |_| Err(
+                CoreError::transport()
+            ))
+            .is_err());
+        let mut wrong = intent.clone();
+        wrong.expected_revision += 1;
+        assert!(other
+            .resolve_task_message(&intent.session_id, &intent.request_key, |_| {
+                Ok(TaskMessageResolution::Discarded { intent: wrong })
+            })
+            .is_err());
+        other
+            .resolve_task_message(&intent.session_id, &intent.request_key, |_| {
+                Ok(TaskMessageResolution::Committed {
+                    receipt: crate::sessions::TaskMessageReceipt {
+                        session_id: intent.session_id.clone(),
+                        task_id: Uuid::new_v4().to_string(),
+                        turn_id: Uuid::new_v4().to_string(),
+                        text: "fixture".into(),
+                    },
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            journal.task_messages().unwrap().entries(),
+            std::slice::from_ref(&intent)
+        );
+        other
+            .resolve_task_message(&intent.session_id, &intent.request_key, |saved| {
+                Ok(TaskMessageResolution::Discarded {
+                    intent: saved.clone(),
+                })
+            })
+            .unwrap();
+        assert!(journal.task_messages().unwrap().entries().is_empty());
+    }
+
+    #[test]
+    fn failed_cleanup_reports_the_daemon_discard_as_confirmed() {
+        let (dir, journal) = fixture();
+        let intent = TaskMessageIntent {
+            session_id: Uuid::new_v4().to_string(),
+            request_key: Uuid::new_v4().to_string(),
+            expected_revision: 1,
+            text_sha256: "a".repeat(64),
+        };
+        journal
+            .task_messages()
+            .unwrap()
+            .reserve(intent.clone())
+            .unwrap();
+        let destination = dir.path().join(MESSAGE_JOURNAL);
+        let saved_file = dir.path().join("test-saved-journal");
+        let error = journal
+            .resolve_task_message(&intent.session_id, &intent.request_key, |saved| {
+                // Fault injection: file replacement fails even when tests run as root.
+                fs::rename(&destination, &saved_file).unwrap();
+                fs::create_dir(&destination).unwrap();
+                Ok(TaskMessageResolution::Discarded {
+                    intent: saved.clone(),
+                })
+            })
+            .unwrap_err();
+        assert_eq!(error.side_effect_state, "confirmed");
+        fs::remove_dir(&destination).unwrap();
+        fs::rename(&saved_file, &destination).unwrap();
+        assert_eq!(
+            journal.task_messages().unwrap().entries(),
+            std::slice::from_ref(&intent)
+        );
+        journal
+            .resolve_task_message(&intent.session_id, &intent.request_key, |saved| {
+                Ok(TaskMessageResolution::Discarded {
+                    intent: saved.clone(),
+                })
+            })
+            .unwrap();
+        assert!(journal.task_messages().unwrap().entries().is_empty());
+    }
+
     #[test]
     fn cross_handle_persistence_and_generation_cas() {
         let (d, j) = fixture();
