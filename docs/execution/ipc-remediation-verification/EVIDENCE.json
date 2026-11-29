@@ -42,5 +42,13 @@
     }
   ],
   "review": "Independent Core, journal, desktop and exact-host-fixture reviews. Final historical inverse checked byte for byte including 11 tamper negatives.",
-  "limits": "Native smoke covers the standard app path. New IPC fault cases use isolated daemon and React tests. No live vendor models or production deployment."
+  "limits": "Native smoke covers the standard app path. New IPC fault cases use isolated daemon and React tests. No live vendor models or production deployment.",
+  "hosted_followup": {
+    "failed_head": "c0ba05a915c1ed28d834d02b1c2aeb9ea9ec70d5",
+    "failed_job": "https://github.com/wanderbot-auto/AgentBaton/actions/runs/46227114297/job/141234565611",
+    "failure": "Product / Rust stopped at cargo fmt --all -- --check on ipc.rs and sessions_ipc.rs. The later evidence collector had no test output after the early stop.",
+    "format_commit": "93b0df55846595de031041780e17be511a456dc9",
+    "verification": "Workspace formatting check passed on the formatted product and combined PR branches. Three targeted session IPC tests passed on the formatted product branch.",
+    "native_bridge": "The pinned native bridge bytes and checksum are identical to the locally verified product source."
+  }
 }
