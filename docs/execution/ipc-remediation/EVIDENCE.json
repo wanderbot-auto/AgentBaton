@@ -19,8 +19,13 @@
     {
       "command": "cargo test --locked --offline -p agentbaton-core --test sessions_ipc ordinary_task_start -- --test-threads=1",
       "result": "4 passed"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- cargo clippy --locked --offline -p agentbaton-core --test task_message_resolution -- -D warnings",
+      "result": "passed"
     }
   ],
   "review": "Independent source review and follow-up approved the storage and journal patch after a correction for cleanup errors. Frontend exact-key cache invalidation remains open.",
-  "open_verification": "New discard IPC command and desktop flow are pending. Existing genuine IPC calls were exercised with generated local test programs."
+  "open_verification": "New discard IPC command and desktop flow are pending. Existing genuine IPC calls were exercised with generated local test programs.",
+  "source_commit": "fbb3c9afd59cb3c40573363feb2beb0a04e5d854"
 }
