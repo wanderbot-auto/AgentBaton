@@ -21,6 +21,24 @@ async fn tasks_history(
 _TASK_HISTORY_ENTRY = b"        tasks_history,\n"
 
 
+# Exact local Agent discovery bridge. The inverse restores the IPC remediation bytes.
+_AGENT_DISCOVERY_SHA256 = "6d617a79d5867148c8955ca3778b0d7f8e521ee8d32befb5ed4985bcf0de8f94"
+_AGENT_DISCOVERY_ADDITIONS = (
+    b"mod connection_discovery;\n",
+    b"""#[tauri::command]
+async fn connections_discover() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        json!({"result":connection_discovery::discover(),"warnings":[]})
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+""",
+    b"        connections_discover,\n",
+)
+
+
 # Exact IPC remediation bridge. The inverse restores the reviewed PR #39 bytes.
 _IPC_REMEDIATION_SHA256 = "8d8d388cf09105d96e36f8568a7598b9b1687e283018b847cc08bfe0fd4145d6"
 _IPC_REMEDIATION_EDITS = (
@@ -226,6 +244,13 @@ def restore_host_native_schema18(source: bytes) -> bytes:
     """Accept only the fixed current lib.rs and recover the exact previous bytes."""
     if type(source) is not bytes:
         raise ValueError("Native handshake inverse requires raw bytes")
+    if sha256(source).hexdigest() == _AGENT_DISCOVERY_SHA256:
+        for addition in _AGENT_DISCOVERY_ADDITIONS:
+            if source.count(addition) != 1:
+                raise ValueError("Expected one exact local Agent discovery native addition")
+            source = source.replace(addition, b"", 1)
+        if sha256(source).hexdigest() != _IPC_REMEDIATION_SHA256:
+            raise ValueError("Local Agent discovery inverse did not restore exact IPC remediation source")
     if sha256(source).hexdigest() == _IPC_REMEDIATION_SHA256:
         for changed, original in _IPC_REMEDIATION_EDITS:
             if source.count(changed) != 1:

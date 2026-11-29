@@ -585,7 +585,7 @@ impl Supervisor {
         {
             return Ok(());
         }
-        let prepare = (|| -> Result<VersionProbeRequest> {
+        let prepare = (|| -> Result<(VersionProbeRequest, Option<VersionProbeInterpreter>)> {
             if self.probes.len() + self.retry_probes.len() >= 4 {
                 return Err(CoreError::new(
                     "RESOURCE_LIMIT",
@@ -608,17 +608,20 @@ impl Supervisor {
                 &BinaryDigest::parse(&c.executable_sha256).map_err(|_| changed())?,
             )
             .map_err(|_| changed())?;
-            Ok(VersionProbeRequest {
-                executable: c.executable.clone(),
-                expected_sha256: BinaryDigest::parse(&c.executable_sha256)
-                    .map_err(|_| changed())?,
-                working_directory: self.runtime.clone(),
-                approval_reference: a.proposal_id.clone(),
-                environment: self.environment(&c)?,
-                timeout: Duration::from_secs(3),
-            })
+            Ok((
+                VersionProbeRequest {
+                    executable: c.executable.clone(),
+                    expected_sha256: BinaryDigest::parse(&c.executable_sha256)
+                        .map_err(|_| changed())?,
+                    working_directory: self.runtime.clone(),
+                    approval_reference: a.proposal_id.clone(),
+                    environment: self.environment(&c)?,
+                    timeout: Duration::from_secs(3),
+                },
+                c.version_probe_interpreter,
+            ))
         })();
-        let request = match prepare {
+        let (request, interpreter) = match prepare {
             Ok(r) => r,
             Err(mut e) => {
                 store.finish_connection_probe(id, Err("pre_spawn_failed".into()), true)?;
@@ -636,8 +639,10 @@ impl Supervisor {
             .map_err(db_error)?;
         match std::thread::Builder::new()
             .name("baton-version-retry".into())
-            .spawn(move || probe_version(request).map_err(|_| "version_probe_failed".into()))
-        {
+            .spawn(move || {
+                probe_version_with_interpreter(request, interpreter.as_ref())
+                    .map_err(|_| "version_probe_failed".into())
+            }) {
             Ok(worker) => {
                 self.retry_probes.insert(id.into(), worker);
                 Ok(())

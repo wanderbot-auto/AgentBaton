@@ -510,6 +510,13 @@ pub fn confirm_connection_probe_and_finalize(
             .as_str()
             .is_some_and(|p| p.starts_with('/') && !p.contains('\0'))
         && graph_hash(&connection["executable_sha256"])
+        && connection.get("version_probe_interpreter").is_none_or(|interpreter| {
+            exact_fields(interpreter, &["executable", "sha256"])
+                && interpreter["executable"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with('/') && !path.contains('\0'))
+                && graph_hash(&interpreter["sha256"])
+        })
         && graph_id(&connection["approval_id"])
         && graph_id(&connection["config_revision"])
         && graph_hash(&snapshot["connection_digest"])
@@ -574,6 +581,7 @@ pub fn confirm_connection_probe_and_finalize(
             "executable",
             "arguments",
             "executable_sha256",
+            "version_probe_interpreter",
             "environment_id",
             "identity_ref",
             "config_revision",
@@ -5647,14 +5655,19 @@ mod connection_probe_tests {
     }
     #[test]
     fn a_changed_postcommit_probe_receipt_stays_unknown() {
-        let (selection, p, receipt) = fixture();
-        for variant in 0..4 {
+        let (selection, mut p, mut receipt) = fixture();
+        let interpreter = json!({"executable":"/approved/node","sha256":"b".repeat(64)});
+        p["result"]["snapshot"]["connection"]["version_probe_interpreter"] = interpreter.clone();
+        receipt["result"]["connection"]["version_probe_interpreter"] = interpreter;
+        for variant in 0..5 {
             let mut r = receipt.clone();
             match variant {
                 0 => r["result"]["probe_attempt"]["proposal_id"] = json!("other"),
                 1 => r["result"]["connection"]["config_revision"] = json!("other"),
                 2 => r["result"]["probe_attempt"]["connection_revision"] = json!(4),
-                _ => r["result"]["probe_attempt"]["request_key"] = json!("other"),
+                3 => r["result"]["probe_attempt"]["request_key"] = json!("other"),
+                _ => r["result"]["connection"]["version_probe_interpreter"]["sha256"] =
+                    json!("c".repeat(64)),
             }
             let result = confirm_connection_probe_and_finalize(
                 p.clone(),

@@ -45,6 +45,14 @@ class HostNativeSchema19SourceFixtureTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         restore_host_native_schema18(changed)
 
+    def test_mutated_discovery_bridge_is_refused(self):
+        raw = LIB.read_bytes()
+        entry = b"        connections_discover,\n"
+        self.assertEqual(raw.count(entry), 1)
+        for changed in (raw.replace(entry, b"", 1), raw.replace(entry, entry * 2, 1)):
+            with self.assertRaises(ValueError):
+                restore_host_native_schema18(changed)
+
     def test_unrelated_byte_and_type_changes_are_refused(self):
         raw = LIB.read_bytes()
         for changed in (

@@ -219,3 +219,48 @@ fn small_pipe_version_probe_preserves_volume_and_original_deadline() {
     assert!(result.process_reaped);
     assert_reaped(&dir);
 }
+
+#[test]
+fn npm_launcher_version_uses_only_the_pinned_node_and_literal_arguments() {
+    use agentbaton_providers::installation::{
+        probe_version_with_interpreter, resolve_version_probe_interpreter,
+    };
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let script = root.join("lib/node_modules/example/bin/codex.js");
+    let node = root.join("bin/node");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::create_dir(node.parent().unwrap()).unwrap();
+    std::fs::write(&script, "#!/usr/bin/env node\n").unwrap();
+    std::fs::write(
+        &node,
+        "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$2\" = --version ] || exit 2\ncase \"$1\" in */codex.js) ;; *) exit 3;; esac\nprintf 'codex-fixture 1.2.3\\n'\n",
+    )
+    .unwrap();
+    for path in [&script, &node] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let interpreter = resolve_version_probe_interpreter(&script).unwrap().unwrap();
+    assert_eq!(interpreter.executable, node);
+    let request = VersionProbeRequest {
+        executable: script.clone(),
+        expected_sha256: executable_digest(&script).unwrap(),
+        working_directory: root,
+        approval_reference: "generated-approval".into(),
+        environment: BTreeMap::new(),
+        timeout: Duration::from_secs(2),
+    };
+    let observation = probe_version_with_interpreter(request.clone(), Some(&interpreter)).unwrap();
+    assert_eq!(observation.state, VersionProbeState::Succeeded);
+    assert_eq!(
+        observation.version_line.as_deref(),
+        Some("codex-fixture 1.2.3")
+    );
+    assert!(observation.process_reaped);
+    std::fs::write(node, "#!/bin/sh\nexit 30\n").unwrap();
+    assert_eq!(
+        probe_version_with_interpreter(request, Some(&interpreter)).unwrap_err(),
+        InstallationError::DigestMismatch
+    );
+}

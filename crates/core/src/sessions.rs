@@ -17,7 +17,8 @@ use agentbaton_providers::{
     connections::ProtocolRoute,
     driver::ManagedProviderProcess,
     installation::{
-        executable_digest, probe_version, verify_executable, BinaryDigest, VersionEvidence,
+        executable_digest, probe_version_with_interpreter, resolve_version_probe_interpreter,
+        verify_executable, BinaryDigest, VersionEvidence, VersionProbeInterpreter,
         VersionProbeRequest, VersionProbeState,
     },
     transport::ApprovedInstallation,
@@ -132,6 +133,8 @@ pub struct ProviderConnection {
     pub config_status: String,
     pub created_at: String,
     pub version_evidence: Option<VersionEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_probe_interpreter: Option<VersionProbeInterpreter>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -708,6 +711,18 @@ struct ExpectedConnectionSnapshot<'a> {
     executable_sha256: &'a str,
     runtime_plan_digest: &'a str,
     runtime_plan: RuntimePlan,
+    version_probe_interpreter: Option<VersionProbeInterpreter>,
+}
+fn connection_probe_interpreter(
+    provider: &str,
+    executable: &Path,
+) -> Result<Option<VersionProbeInterpreter>> {
+    if provider == "custom_acp" {
+        return Ok(None);
+    }
+    resolve_version_probe_interpreter(executable).map_err(|_| {
+        invalid("This launcher requires an executable Node.js installation for its version probe")
+    })
 }
 impl Store {
     /// A local authenticated registration authorizes only one bounded version probe.
@@ -787,6 +802,16 @@ impl Store {
                 "Selected executable changed since the owner confirmation proposal",
             ));
         }
+        let version_probe_interpreter = connection_probe_interpreter(provider, executable)?;
+        if expected
+            .as_ref()
+            .is_some_and(|expected| expected.version_probe_interpreter != version_probe_interpreter)
+        {
+            return Err(CoreError::new(
+                "INPUT_CHANGED",
+                "Node.js for the version probe changed since confirmation; review a new proposal",
+            ));
+        }
         let id = Uuid::new_v4().to_string();
         let config_revision =
             crate::runtime_config::configuration_revision(arguments, protocol_route, &plan_digest)?;
@@ -811,6 +836,7 @@ impl Store {
             config_status: "private_environment_not_sandbox".into(),
             created_at: now()?,
             version_evidence: None,
+            version_probe_interpreter,
         };
         let tx = self
             .conn
@@ -1980,9 +2006,13 @@ impl Supervisor {
             environment,
             timeout: Duration::from_secs(3),
         };
+        let interpreter = c.version_probe_interpreter;
         let thread = std::thread::Builder::new()
             .name("baton-version-probe".into())
-            .spawn(move || probe_version(request).map_err(|_| "version_probe_failed".to_owned()))
+            .spawn(move || {
+                probe_version_with_interpreter(request, interpreter.as_ref())
+                    .map_err(|_| "version_probe_failed".to_owned())
+            })
             .map_err(|_| {
                 CoreError::new(
                     "RESOURCE_LIMIT",
@@ -3254,6 +3284,9 @@ impl Store {
         if let Some(preview) = configuration_import {
             snapshot["configuration_import"] = preview;
         }
+        if let Some(interpreter) = connection_probe_interpreter(provider, executable)? {
+            snapshot["version_probe_interpreter"] = json!(interpreter);
+        }
         self.persist_proposal("connection", snapshot, key)
     }
 
@@ -3492,6 +3525,8 @@ impl Store {
                         executable_sha256: proposal.snapshot["executable_sha256"].as_str().ok_or_else(|| invalid("Stored proposal executable digest is missing"))?,
                         runtime_plan_digest: proposal.snapshot["runtime_plan_digest"].as_str().ok_or_else(|| CoreError::new("INPUT_CHANGED", "Stored proposal predates the current runtime plan; prepare a fresh proposal"))?,
                         runtime_plan,
+                        version_probe_interpreter: serde_json::from_value(proposal.snapshot["version_probe_interpreter"].clone())
+                            .map_err(|_| invalid("Stored version probe interpreter is invalid"))?,
                     })
                 )?)
             }

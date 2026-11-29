@@ -162,6 +162,85 @@ pub enum VersionEvidenceSource {
     SelectedExecutableVersionProbe,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersionProbeInterpreter {
+    pub executable: PathBuf,
+    pub sha256: BinaryDigest,
+}
+
+#[cfg(unix)]
+pub fn resolve_version_probe_interpreter(
+    executable: &Path,
+) -> Result<Option<VersionProbeInterpreter>, InstallationError> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let launcher = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(executable)
+        .map_err(|_| InstallationError::Io)?;
+    if !launcher
+        .metadata()
+        .map_err(|_| InstallationError::Io)?
+        .is_file()
+    {
+        return Err(InstallationError::InvalidPath);
+    }
+    let mut header = Vec::new();
+    launcher
+        .take(128)
+        .read_to_end(&mut header)
+        .map_err(|_| InstallationError::Io)?;
+    let shebang = header
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    if shebang != b"#!/usr/bin/env node" && shebang != b"#!/usr/bin/env node\r" {
+        return Ok(None);
+    }
+
+    let mut directories = Vec::new();
+    if let Some(parent) = executable.parent() {
+        directories.push(parent.to_owned());
+    }
+    // npm global launchers usually resolve into <prefix>/lib/node_modules.
+    // Use that prefix's Node before considering another installed runtime.
+    if let Some(prefix) = executable.ancestors().find_map(|path| {
+        if path.file_name()?.to_str()? != "node_modules" {
+            return None;
+        }
+        let parent = path.parent()?;
+        (parent.file_name()?.to_str()? == "lib")
+            .then(|| parent.parent())
+            .flatten()
+    }) {
+        directories.push(prefix.join("bin"));
+    }
+    directories.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    if let Some(path) = std::env::var_os("PATH") {
+        directories.extend(
+            std::env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .take(128),
+        );
+    }
+
+    let node = directories
+        .into_iter()
+        .find_map(|dir| {
+            let node = fs::canonicalize(dir.join("node")).ok()?;
+            let metadata = fs::metadata(&node).ok()?;
+            (node != executable && metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+                .then_some(node)
+        })
+        .ok_or(InstallationError::InvalidDescriptor)?;
+    Ok(Some(VersionProbeInterpreter {
+        sha256: executable_digest(&node)?,
+        executable: node,
+    }))
+}
+
 #[cfg(unix)]
 mod probes {
     use super::*;
@@ -403,12 +482,26 @@ mod probes {
     pub fn probe_version(
         request: VersionProbeRequest,
     ) -> Result<VersionEvidence, InstallationError> {
+        probe_version_with_interpreter(request, None)
+    }
+
+    pub fn probe_version_with_interpreter(
+        request: VersionProbeRequest,
+        interpreter: Option<&VersionProbeInterpreter>,
+    ) -> Result<VersionEvidence, InstallationError> {
         validate_approval(&request.approval_reference, request.timeout)?;
         if !request.working_directory.is_absolute() || !request.working_directory.is_dir() {
             return Err(InstallationError::InvalidApproval);
         }
         verify_executable(&request.executable, &request.expected_sha256)?;
-        let mut command = Command::new(&request.executable);
+        let mut command = if let Some(interpreter) = interpreter {
+            verify_executable(&interpreter.executable, &interpreter.sha256)?;
+            let mut command = Command::new(&interpreter.executable);
+            command.arg(&request.executable);
+            command
+        } else {
+            Command::new(&request.executable)
+        };
         command
             .arg("--version")
             .current_dir(&request.working_directory)
@@ -440,6 +533,9 @@ mod probes {
         };
         // A matching version string never overrides the approved digest.
         verify_executable(&request.executable, &request.expected_sha256)?;
+        if let Some(interpreter) = interpreter {
+            verify_executable(&interpreter.executable, &interpreter.sha256)?;
+        }
         Ok(VersionEvidence {
             source: VersionEvidenceSource::SelectedExecutableVersionProbe,
             executable_sha256: request.expected_sha256,
@@ -941,7 +1037,7 @@ else: raise ValueError('unknown fixture mode')
 }
 #[cfg(unix)]
 pub use probes::{
-    probe_auth_status, probe_version, AuthIdentityVerification, AuthStatusEvidence,
-    AuthStatusProbeRequest, AuthStatusProbeState, AuthStatusProcessEvidence, LocalAuthObservation,
-    VerifiedAuthProbeContext, VersionProbeRequest,
+    probe_auth_status, probe_version, probe_version_with_interpreter, AuthIdentityVerification,
+    AuthStatusEvidence, AuthStatusProbeRequest, AuthStatusProbeState, AuthStatusProcessEvidence,
+    LocalAuthObservation, VerifiedAuthProbeContext, VersionProbeRequest,
 };

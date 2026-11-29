@@ -1,13 +1,17 @@
 import { choosePickerOption, openPicker } from './test-picker';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Connections } from './Connections';
-import { sessionApi } from './session-api';
+import { sessionApi, type NamedConnection } from './session-api';
 import { DaemonError } from './api';
 import { sessionMessages } from './session-i18n';
-vi.mock('./session-api', () => ({ sessionApi: { connectionsList: vi.fn(), connectionsRegister: vi.fn() } }));
-beforeEach(() => { vi.resetAllMocks(); vi.mocked(sessionApi.connectionsList).mockResolvedValue([]); });
+vi.mock('./session-api', () => ({ sessionApi: { connectionsList: vi.fn(), connectionsDiscover: vi.fn(), connectionsRegister: vi.fn() } }));
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(sessionApi.connectionsList).mockResolvedValue([]);
+  vi.mocked(sessionApi.connectionsDiscover).mockResolvedValue([]);
+});
 async function selectedImport() {
   const user = userEvent.setup();
   render(<Connections language="en" connected />);
@@ -83,4 +87,65 @@ it('selects only Codex top-level policy fields through the same native review an
   await choosePickerOption(user, screen.getByLabelText('Protocol route'), 'custom_acp');
   expect(screen.queryByLabelText('Canonical Codex TOML file')).not.toBeInTheDocument();
   openPicker(screen.getByLabelText('Configuration source')); expect(screen.queryByRole('option', { name: 'Import Codex execution policy' })).not.toBeInTheDocument();
+});
+
+it('discovers supported agents without running one until selected and binds the native probe to that installation', async () => {
+  const user = userEvent.setup();
+  vi.mocked(sessionApi.connectionsDiscover).mockResolvedValue([
+    { provider: 'codex', executable: '/generated/bin/codex', status: 'detected' },
+    { provider: 'claude_code', executable: '/generated/bin/claude', status: 'adapter_required' },
+    { provider: 'qoder', executable: '/generated/bin/qodercli', status: 'detected' },
+  ]);
+  const qoder: NamedConnection = {
+    id: 'qoder-connection', provider: 'qoder', name: 'Qoder CLI', executable: '/generated/bin/qodercli',
+    executable_sha256: 'a'.repeat(64), arguments: [], environment_id: 'env', identity_ref: 'unknown:qoder',
+    config_revision: 'config', host_id: 'local', approval_id: 'reviewed', probe_state: 'ready',
+    revision: 2, capability_snapshot_id: 'capability', identity_status: 'unknown',
+    config_status: 'private_environment_not_sandbox', created_at: '2026-11-29T18:00:00Z',
+    version_evidence: {
+      source: 'selected_executable_version_probe', executable_sha256: 'a'.repeat(64),
+      observed_at_unix_ms: 1, state: 'succeeded', version_line: 'qodercli 1.2.3',
+      exit_code: 0, stdout_bytes: 13, stderr_bytes: 0, process_reaped: true,
+    },
+  };
+  vi.mocked(sessionApi.connectionsRegister).mockResolvedValue(qoder);
+  render(<Connections language="en" connected registrationOnly />);
+  const discovery = within(screen.getByRole('region', { name: 'Local agents' }));
+  const codexPath = await discovery.findByText('/generated/bin/codex');
+  const manual = screen.getByText('Add manually').closest('details')!;
+  expect(manual).not.toHaveAttribute('open');
+  const pathToggle = within(codexPath.closest('details')!).getByText('Program path');
+  expect(pathToggle.closest('details')).not.toHaveAttribute('open');
+  await user.click(pathToggle);
+  expect(pathToggle.closest('details')).toHaveAttribute('open');
+  expect(discovery.getByText(/Install the Claude Agent ACP adapter/)).toBeVisible();
+  const claude = discovery.getByText('/generated/bin/claude').closest('li')!;
+  expect(within(claude).queryByRole('button', { name: /^Add and probe/ })).toBeNull();
+  expect(sessionApi.connectionsRegister).not.toHaveBeenCalled();
+
+  const row = discovery.getByText('/generated/bin/qodercli').closest('li')!;
+  await user.click(within(row).getByRole('button', { name: /^Add and probe/ }));
+  await discovery.findByText('qodercli 1.2.3');
+  expect(sessionApi.connectionsRegister).toHaveBeenCalledExactlyOnceWith(
+    'Qoder CLI', '/generated/bin/qodercli', [], expect.any(String), 'qoder',
+  );
+  expect(within(row).queryByRole('button', { name: /^Add and probe/ })).toBeNull();
+});
+
+it('keeps manual registration available during a failed scan and can retry discovery', async () => {
+  const user = userEvent.setup();
+  vi.mocked(sessionApi.connectionsDiscover)
+    .mockRejectedValueOnce(new Error('Scan unavailable'))
+    .mockResolvedValueOnce([{ provider: 'claude_code', executable: '/generated/claude-agent-acp', status: 'detected' }]);
+  vi.mocked(sessionApi.connectionsRegister).mockRejectedValue(new DaemonError('PERMISSION_DENIED', 'Cancelled', 'not_started'));
+  render(<Connections language="en" connected registrationOnly />);
+  expect(await screen.findByText('Scan failed. Try again or add an agent manually.')).toBeVisible();
+  expect(screen.getByLabelText('Canonical executable path')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Scan again' }));
+  const candidate = await screen.findByRole('button', { name: /^Add and probe/ });
+  await user.click(candidate);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Cancelled');
+  expect(sessionApi.connectionsRegister).toHaveBeenCalledExactlyOnceWith(
+    'Claude Code', '/generated/claude-agent-acp', [], expect.any(String), 'claude_code',
+  );
 });

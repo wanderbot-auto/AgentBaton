@@ -12,6 +12,7 @@ mod background_policy;
 mod background_service;
 mod background_window;
 mod client_recovery_bridge;
+mod connection_discovery;
 mod detached_daemon;
 mod hosts;
 mod integration_approval;
@@ -516,6 +517,15 @@ async fn data_workspaces_cancel(
     idempotency_key: String,
 ) -> Result<Value, String> {
     call(&runtime,json!({"method":"data_workspaces.cancel","params":{"creation_id":creation_id},"expected_revision":expected_revision,"idempotency_key":idempotency_key}),false).await
+}
+
+#[tauri::command]
+async fn connections_discover() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        json!({"result":connection_discovery::discover(),"warnings":[]})
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2628,6 +2638,7 @@ pub fn dispatch_production(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         hosts::hosts_registration_retry,
         hosts::hosts_registration_acknowledge,
         connections_list,
+        connections_discover,
         connections_register,
         client_recovery_list,
         client_recovery_get,

@@ -1,6 +1,12 @@
 import { request, type JournalEvent } from './api';
 export type ProviderChoice = 'custom_acp' | 'codex' | 'qoder' | 'claude_code';
 
+export interface LocalAgentCandidate {
+  provider: Exclude<ProviderChoice, 'custom_acp'>;
+  executable: string;
+  status: 'detected' | 'adapter_required';
+}
+
 export interface NamedConnection {
   id: string;
   name: string;
@@ -20,6 +26,7 @@ export interface NamedConnection {
   identity_status: string;
   config_status: string;
   created_at: string;
+  version_probe_interpreter?: { executable: string; sha256: string };
   version_evidence: null | {
     source: string;
     executable_sha256: string;
@@ -79,6 +86,7 @@ export interface TaskStartReceipt {
 
 export const sessionApi = {
   connectionsList: () => request<NamedConnection[]>('connections_list'),
+  connectionsDiscover: () => request<LocalAgentCandidate[]>('connections_discover'),
   connectionsRegister: (name: string, executable: string, arguments_: string[], idempotencyKey: string, provider: ProviderChoice = 'custom_acp', configurationSource?: string) => request<NamedConnection>('connections_register', { name, executable, arguments: arguments_, provider, idempotencyKey, ...(configurationSource === undefined ? {} : { configurationSource }) }),
   grantsCreate: (scope: GrantRequest, idempotencyKey: string) => request<ExecutionGrant>('grants_create', { projectId: scope.project_id, workspaceId: scope.workspace_id, connectionId: scope.connection_id, maxAttempts: scope.max_attempts, maxConcurrency: scope.max_concurrency, maxDurationMs: scope.max_duration_ms, idempotencyKey }),
   grantsList: (projectId: string) => request<ExecutionGrant[]>('grants_list', { projectId }),

@@ -473,3 +473,42 @@ fn initial_and_retry_probes_share_one_four_worker_limit() {
     f.supervisor.shutdown(&mut f.store).unwrap();
     assert!(!f.supervisor.has_owned_io());
 }
+
+#[test]
+fn confirms_the_exact_node_for_new_npm_registrations_and_rejects_drift() {
+    let mut f = fixture();
+    let launcher = f.root.join("codex");
+    let node = f.root.join("node");
+    let script = "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$2\" = --version ] || exit 2\nprintf 'generated codex 1.2.3\\n'\n";
+    fs::write(&launcher, "#!/usr/bin/env node\n").unwrap();
+    fs::write(&node, script).unwrap();
+    for path in [&launcher, &node] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let proposal = f
+        .store
+        .propose_connection("npm launcher", "codex", &launcher, &[], "npm")
+        .unwrap();
+    assert_eq!(
+        proposal.snapshot["version_probe_interpreter"]["executable"],
+        json!(node)
+    );
+    assert!(proposal.snapshot["version_probe_interpreter"]["sha256"].is_string());
+    assert!(!f.root.join("calls").exists());
+    fs::write(&node, "#!/bin/sh\nexit 42\n").unwrap();
+    assert_eq!(
+        f.store.finalize_proposal(&proposal.id, 1).unwrap_err().code,
+        "INPUT_CHANGED"
+    );
+    fs::write(&node, script).unwrap();
+    f.c = serde_json::from_value(f.store.finalize_proposal(&proposal.id, 1).unwrap()).unwrap();
+    f.supervisor.probe(&f.store, &f.c.id).unwrap();
+    drain(&mut f);
+    assert_eq!(f.c.probe_state, "ready");
+    let evidence = f.c.version_evidence.as_ref().unwrap();
+    assert_eq!(
+        evidence.version_line.as_deref(),
+        Some("generated codex 1.2.3")
+    );
+    assert!(evidence.process_reaped);
+}

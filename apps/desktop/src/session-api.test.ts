@@ -5,6 +5,12 @@ import { sessionApi, type ManagedSession } from './session-api';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 beforeEach(() => { vi.resetAllMocks(); vi.mocked(invoke).mockResolvedValue({ result: {}, warnings: [] }); });
 describe('Session transport sends only typed user intent to narrow native commands', () => {
+  it('discovers local agent candidates through a read-only command with no renderer-supplied path', async () => {
+    const candidates = [{ provider: 'codex', executable: '/generated/codex', status: 'detected' }];
+    vi.mocked(invoke).mockResolvedValue({ result: candidates, warnings: [] });
+    await expect(sessionApi.connectionsDiscover()).resolves.toEqual(candidates);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('connections_discover', undefined);
+  });
   it('registration does not supply a trusted approval or resolved execution binding', async () => {
     await sessionApi.connectionsRegister('Name', '/explicit/program', ['--acp'], 'key');
     expect(invoke).toHaveBeenCalledWith('connections_register', { name: 'Name', executable: '/explicit/program', arguments: ['--acp'], provider: 'custom_acp', idempotencyKey: 'key' });
