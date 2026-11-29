@@ -1,0 +1,86 @@
+{
+  "base_commit": "3a4da362bf3355effa2e1765dea2eb4c2c00552a",
+  "implementation_commit": "31e71364de4201e195d981f3507b3aab08bf2df6",
+  "tested_tree": "4f2b08e46fa5a41a8b6b7dedd06ec9c58e8350fa",
+  "prototype_sha256": "7963fb23de5805b9ff52eaa65fd6ab1d10d9b5cac7c6dc1c9f8672e042f672cd",
+  "environment": {
+    "platform": "macOS 26.6.1 (25G76), arm64",
+    "node": "26.7.0",
+    "npm": "11.19.0",
+    "rustc": "1.91.1",
+    "playwright": "1.62.0",
+    "chromium": "149.0.7827.55"
+  },
+  "build": {
+    "command": "npm --prefix apps/desktop run build",
+    "exit_code": 0,
+    "includes": [
+      "tsc --noEmit",
+      "vite build"
+    ]
+  },
+  "frontend_tests": {
+    "command": "npm --prefix apps/desktop test",
+    "exit_code": 0,
+    "files_passed": 116,
+    "tests_passed": 1614
+  },
+  "browser": {
+    "command_entry": "docs/execution/workspace-dock-preview/verify-preview.py",
+    "exit_code": 0,
+    "baseline_exact": true,
+    "transport": "test-only browser bridge to real isolated daemon",
+    "core_event_id": "d7e724f9-69ef-45c6-868a-7eed7b751a38",
+    "widths_px": [
+      1440,
+      390,
+      320
+    ],
+    "coverage": [
+      "classic entry",
+      "preview entry and return",
+      "workspace",
+      "invalid and valid Skill source",
+      "journal filter and details",
+      "language and live background status",
+      "shortcuts and focus",
+      "panel dismissal/switching",
+      "disconnect and retry"
+    ]
+  },
+  "native": {
+    "command_entry": "artifacts/workspace-dock-preview/native-runner.py",
+    "build": "cargo build --locked --manifest-path artifacts/workspace-dock-preview/native-source/apps/desktop/src-tauri/Cargo.toml --features native-smoke,custom-protocol --example workspace_preview_proof",
+    "exit_code": 0,
+    "production_invoke_handlers": true,
+    "attached_review_pages": 26,
+    "core_event_id": "168d6990-6af7-4f9a-82f4-4a560ff3bb0b",
+    "matches_visible_event_id": true,
+    "generated_version_probe_invocations": 2,
+    "real_model_calls": 0,
+    "owned_daemon_joined": true
+  },
+  "local_artifacts_root": "artifacts/workspace-dock-preview",
+  "local_artifacts_sha256": {
+    "acceptance.log": "10a843fedce854851c15db8a15ff9f27841c34f149d0efa20e8a55369c9dd0fb",
+    "browser/browser.json": "293f006ba88a8e528feb9f6f8fe270b935ff12ece5b909cbe8cccd3c82bfb93f",
+    "native/native.json": "23a00e185aeeebe67ce4444dd4db33117985489c18c360c5b6dde92e3447a5cd",
+    "browser/baseline.png": "b612d47b1d68f1586ab46c61034e4adef180bda3e9fac765aa7040dec45ebd8b",
+    "browser/workspace.png": "61e7da873d3b790504a4fd69dfe79e296656b070ef16fbad0b12eb55f58d0d09",
+    "browser/capabilities.png": "e06d5e29f6d49835a8fdeadd0a7ead6922c8cd58e8d2c2a3de293c10fbc99b16",
+    "browser/history.png": "0843c876852b752f7b83f97d3fcab663a11b83201c384f364bf26be8201e6858",
+    "browser/configuration.png": "59c5ffde744ee2b4b91895beeee36dfe2ba8232e9013c4c7a136b69e39e3879a",
+    "browser/narrow-history.png": "f66d85db09f7043f8499c0fda0f230128f826004dd58eba0411987392d5e15e4",
+    "browser/narrow-disconnected.png": "f609b71e16b456a5212fc65270d4c2ae45ba4eaf7822c69fe1ce5bd5b703bab7",
+    "full-first-attempt.log": "e8e3d77bd26d9359141ef6f146c6e8a2b991cde7752dc74f15904175a896eb0d",
+    "final-verification.log": "459a582ae96776c5158f44c241c784cb5900d63233eed10953808c3ce3bdb2e1",
+    "browser-first-attempt.log": "dce4eae91d1315b501a7d3d77920583cecc99fc2763a61f238d5751c0fc5547c"
+  },
+  "independent_source_review": "passed after addressing layout, focus, shortcut and stale request findings",
+  "not_run": [
+    "real Provider model",
+    "real remote Host",
+    "login-service writes",
+    "signed product release"
+  ]
+}
