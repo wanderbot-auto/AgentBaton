@@ -1,0 +1,54 @@
+{
+  "tested_product_source": "794163d31b821969ff121e188d0a4400fad9f05f",
+  "protected_base": "3a4da362bf3355effa2e1765dea2eb4c2c00552a",
+  "native_bridge_sha256": "8d8d388cf09105d96e36f8568a7598b9b1687e283018b847cc08bfe0fd4145d6",
+  "environment": "Apple Silicon macOS, isolated task runtime, locked Cargo and npm dependencies",
+  "results": [
+    {
+      "command": "npm --prefix apps/desktop run build && npm --prefix apps/desktop test -- --maxWorkers 4",
+      "result": "116 files, 1617 tests passed",
+      "dimension": "frontend build and tests with mocked transport"
+    },
+    {
+      "command": ".venv/bin/python scripts/validate_infrastructure.py && .venv/bin/python -m unittest discover -s tests/infrastructure -p 'test_*.py'",
+      "result": "static validation passed; 1154 run, 1138 passed, 16 skipped",
+      "dimension": "infrastructure and historical source inverses"
+    },
+    {
+      "command": "cargo test --locked --offline -p agentbaton-core --test task_transport --test task_history --test task_message_resolution",
+      "result": "6 passed",
+      "dimension": "isolated SQLite and real Unix IPC"
+    },
+    {
+      "command": "cargo test --locked --offline -p agentbaton-core --test sessions_ipc task_message -- --test-threads=1",
+      "result": "3 passed including the standalone child fixture entry",
+      "dimension": "real Unix IPC with generated local ACP fixture"
+    },
+    {
+      "command": "cargo test --locked --offline -p agentbaton-core --test sessions_ipc ordinary_task_start -- --test-threads=1",
+      "result": "4 passed",
+      "dimension": "real Unix IPC and generated local ACP fixture; lookup-only receipt after dropped acknowledgement"
+    },
+    {
+      "command": "cargo clippy --locked --offline -p agentbaton-core --test task_transport --test task_history --test task_message_resolution --test sessions_ipc -- -D warnings",
+      "result": "passed",
+      "dimension": "strict lint"
+    },
+    {
+      "command": "bash scripts/collab.sh run --native -- bash scripts/native-macos-smoke.sh artifacts/ipc-remediation/native-smoke",
+      "result": "37 fixture tests passed; actual macOS WebView smoke passed",
+      "dimension": "native window, restricted product IPC, persistence, restart, owned child cleanup",
+      "report_sha256": "dc6ecdc830c916894ea9d8f3dc56f21e47d5d43f07b826d018b7497a071cc7b7"
+    }
+  ],
+  "review": "Independent Core, journal, desktop and exact-host-fixture reviews. Final historical inverse checked byte for byte including 11 tamper negatives.",
+  "limits": "Native smoke covers the standard app path. New IPC fault cases use isolated daemon and React tests. No live vendor models or production deployment.",
+  "hosted_followup": {
+    "failed_head": "c0ba05a915c1ed28d834d02b1c2aeb9ea9ec70d5",
+    "failed_job": "https://github.com/wanderbot-auto/AgentBaton/actions/runs/46227114297/job/141234565611",
+    "failure": "Product / Rust stopped at cargo fmt --all -- --check on ipc.rs and sessions_ipc.rs. The later evidence collector had no test output after the early stop.",
+    "format_commit": "93b0df55846595de031041780e17be511a456dc9",
+    "verification": "Workspace formatting check passed on the formatted product and combined PR branches. Three targeted session IPC tests passed on the formatted product branch.",
+    "native_bridge": "The pinned native bridge bytes and checksum are identical to the locally verified product source."
+  }
+}

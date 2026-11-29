@@ -1,4 +1,4 @@
-import { request } from './api';
+import { request, type JournalEvent } from './api';
 export type ProviderChoice = 'custom_acp' | 'codex' | 'qoder' | 'claude_code';
 
 export interface NamedConnection {
@@ -69,12 +69,42 @@ export interface GrantRequest {
   max_concurrency: number;
   max_duration_ms: number;
 }
+export interface TaskStartReceipt {
+  task_id: string;
+  session_id: string;
+  attempt_id: string;
+  task_revision: number;
+  spec_revision: number;
+}
+
 export const sessionApi = {
   connectionsList: () => request<NamedConnection[]>('connections_list'),
   connectionsRegister: (name: string, executable: string, arguments_: string[], idempotencyKey: string, provider: ProviderChoice = 'custom_acp', configurationSource?: string) => request<NamedConnection>('connections_register', { name, executable, arguments: arguments_, provider, idempotencyKey, ...(configurationSource === undefined ? {} : { configurationSource }) }),
   grantsCreate: (scope: GrantRequest, idempotencyKey: string) => request<ExecutionGrant>('grants_create', { projectId: scope.project_id, workspaceId: scope.workspace_id, connectionId: scope.connection_id, maxAttempts: scope.max_attempts, maxConcurrency: scope.max_concurrency, maxDurationMs: scope.max_duration_ms, idempotencyKey }),
   grantsList: (projectId: string) => request<ExecutionGrant[]>('grants_list', { projectId }),
   grantsRevoke: (grant: ExecutionGrant, idempotencyKey: string) => request<ExecutionGrant>('grants_revoke', { grantId: grant.id, expectedRevision: grant.revision, idempotencyKey }),
+  tasksStart: async (taskId: string, expectedRevision: number, workspaceId: string, connectionId: string, grantId: string) => {
+    const receipt = await request<TaskStartReceipt>('tasks_start', { taskId, expectedRevision, workspaceId, connectionId, grantId });
+    if (receipt?.task_id !== taskId || receipt.task_revision !== expectedRevision
+      || typeof receipt.session_id !== 'string' || !receipt.session_id
+      || typeof receipt.attempt_id !== 'string' || !receipt.attempt_id
+      || !Number.isSafeInteger(receipt.spec_revision) || receipt.spec_revision < 1) {
+      throw new Error('Invalid task start receipt');
+    }
+    return receipt;
+  },
+  sessionsHistory: async (session: Pick<ManagedSession, 'id' | 'task_id'>, before?: number) => {
+    const value = await request<{ session_id: string; task_id: string; events: JournalEvent[]; next_cursor: number | null }>(
+      'sessions_history', { taskId: session.task_id, sessionId: session.id, before },
+    );
+    if (value?.session_id !== session.id || value.task_id !== session.task_id || !Array.isArray(value.events) || value.events.length > 100
+      || value.events.some((event, index) => event.aggregate_id !== session.id || !Number.isSafeInteger(event.sequence)
+        || event.sequence <= (value.events[index - 1]?.sequence ?? 0) || (before !== undefined && event.sequence >= before))
+      || (value.next_cursor !== null && (value.next_cursor !== value.events[0]?.sequence || !Number.isSafeInteger(value.next_cursor)))) {
+      throw new Error('Invalid session history page');
+    }
+    return value;
+  },
   sessionsCreate: (taskId: string, expectedRevision: number, workspaceId: string, connectionId: string, grantId: string, idempotencyKey: string) => request<ManagedSession>('sessions_create', { taskId, expectedRevision, workspaceId, connectionId, grantId, idempotencyKey }),
   sessionsList: () => request<ManagedSession[]>('sessions_list'),
   sessionsGet: (sessionId: string) => request<ManagedSession>('sessions_get', { sessionId }),

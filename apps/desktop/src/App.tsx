@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, DaemonError, acknowledgeTaskMessage, taskAllowsExecution, type JournalEvent, type Task, type Project, type TaskMessageReceipt } from './api';
+import { api, DaemonError, acknowledgeTaskMessage, resolveTaskMessage, taskAllowsExecution, type JournalEvent, type Task, type Project, type TaskMessageReceipt, type PendingTaskMessage } from './api';
 import { initialLanguage, messages, type Language } from './i18n';
 import { canvasMessages } from './canvas-i18n';
 import { Projects } from './Projects';
@@ -92,6 +92,12 @@ export function App() {
   const [tab, setTab] = useState<Tab>('conversation');
   const [query, setQuery] = useState('');
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskSnapshotLimited, setTaskSnapshotLimited] = useState(false);
+  const [taskPageCursor, setTaskPageCursor] = useState<string | null>(null);
+  const loadedOlderTasks = useRef(false);
+  const snapshotSequence = useRef<number | null>(null);
+  const latestTaskIds = useRef(new Set<string>());
+  const [loadingTaskPage, setLoadingTaskPage] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [connections, setConnections] = useState<NamedConnection[]>([]);
   const [sessions, setSessions] = useState<ManagedSession[]>([]);
@@ -124,15 +130,21 @@ export function App() {
   const [conversionProject,setConversionProject] = useState<string|undefined>(undefined);
   const [conversionSource,setConversionSource] = useState<string>();
   const [recoveredMessages, setRecoveredMessages] = useState<TaskMessageReceipt[]>([]);
+  const [pendingMessages, setPendingMessages] = useState<PendingTaskMessage[]>([]);
+  const [confirmDiscard, setConfirmDiscard] = useState<string>();
   const [messageRecoveryUnavailable, setMessageRecoveryUnavailable] = useState(false);
   const [uncertainSessions, setUncertainSessions] = useState<Set<string>>(() => new Set());
   const createKey = useRef<string | null>(null);
+  const cancelRequests = useRef(new Map<string, { task: Task; key: string }>());
   const messageKeys = useRef(new Map<string, string>());
   const refreshSequence = useRef(0);
+  const eventReadSequence = useRef(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const reconnectFailures = useRef(0);
   const composer = useRef<HTMLTextAreaElement>(null);
   const sessionDetails = useRef<HTMLDetailsElement>(null);
   const selected = tasks.find(task => task.id === selectedId);
-  useEffect(()=>{setTaskIntent(null);setDetailsTaskId(undefined);},[selectedId]);
+  useEffect(()=>{setTaskIntent(null);setDetailsTaskId(undefined);setConfirmDiscard(undefined);},[selectedId]);
   const selectedSessions = sessions.filter(session => session.task_id === selectedId);
   const readySessions=selectedSessions.filter(session=>session.state==='ready'&&session.project_id===selected?.project_id);
   const readySession=!messageRecoveryUnavailable&&selected&&taskAllowsExecution(selected)&&readySessions.length===1?readySessions[0]:undefined;
@@ -205,15 +217,20 @@ export function App() {
   }
   const refresh = useCallback(async (silent = false) => {
     const request = ++refreshSequence.current;
+    const eventRequest = ++eventReadSequence.current;
+    const isCurrent = () => request === refreshSequence.current;
+    const eventIsCurrent = () => isCurrent() && eventRequest === eventReadSequence.current;
+    setRefreshing(true);
     setTasksFresh(false); setSessionsFresh(false); setEventsFresh(false);
     if (!silent) setStatus('connecting');
     try {
-      const snapshot = await api.snapshot();
-      if (request !== refreshSequence.current) return;
+      const snapshot = await api.snapshot(silent);
+      if (!isCurrent()) return;
       const messageRecovery = snapshot.task_message_recovery;
       if (messageRecovery) {
         setMessageRecoveryUnavailable('error' in messageRecovery);
         if (!('error' in messageRecovery)) {
+          setPendingMessages(messageRecovery.pending_requests ?? []);
           setRecoveredMessages(messageRecovery.recovered);
           setUncertainSessions(new Set([
             ...messageRecovery.pending_sessions,
@@ -221,42 +238,117 @@ export function App() {
           ]));
         }
       }
-      setTasks(snapshot.tasks); setTasksFresh(true); setStatus('connected');
-      const cursor = eventRequestCursor.current ?? Math.max(0, snapshot.sequence - 100);
-      const [history, projectRecords, nextConnections, nextSessions] = await Promise.allSettled([api.events(cursor), api.projectsList(), sessionApi.connectionsList(), sessionApi.sessionsList()]);
-      if (request !== refreshSequence.current) return;
+      const rewound = snapshotSequence.current !== null && snapshot.sequence < snapshotSequence.current;
+      snapshotSequence.current = snapshot.sequence;
+      const nextTaskPage = snapshot.tasks_next_cursor ?? null;
+      const keepOlder = !rewound && nextTaskPage !== null && loadedOlderTasks.current;
+      if (!keepOlder) {
+        loadedOlderTasks.current = false;
+        setTaskPageCursor(nextTaskPage);
+      }
+      const freshIds = new Set(snapshot.tasks.map(task => task.id));
+      latestTaskIds.current = freshIds;
+      setTaskSnapshotLimited(nextTaskPage !== null);
+      setTasks(current => {
+        if (rewound || nextTaskPage === null) return snapshot.tasks;
+        const selectedTaskId = selectionGeneration.current.id;
+        return [...snapshot.tasks, ...current.filter(task => !freshIds.has(task.id) && (keepOlder || task.id === selectedTaskId))];
+      });
+      setTasksFresh(true);
+      setStatus('connected');
       const failures: string[] = [];
-      for (const result of [history, projectRecords, nextConnections, nextSessions]) {
-        if (result.status === 'rejected') {
-          const error: unknown = result.reason;
-          failures.push(error instanceof Error ? error.message : String(error));
-          if (!(error instanceof DaemonError) || ['AUTH_REQUIRED', 'PROVIDER_DISCONNECTED'].includes(error.code)) setStatus('disconnected');
+      let disconnected = false;
+      function readFailure(error: unknown, affectsConnection: boolean) {
+        if (!isCurrent()) return;
+        failures.push(error instanceof Error ? error.message : String(error));
+        if (affectsConnection && (!(error instanceof DaemonError) || ['AUTH_REQUIRED', 'PROVIDER_DISCONNECTED'].includes(error.code))) {
+          disconnected = true;
         }
       }
-      if (history.status === 'fulfilled') {
-        const batch = history.value;
-        setEventSequence(batch.sequence);
-        setEvents(earlierEventWindow(batch.events, []).events); setWindowReplacement(null); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor);
-        setNextEventCursor(batch.next_cursor); setEventPageMore(batch.next_cursor < batch.sequence);
-        setEventsFresh(!batch.gap);
-        if (batch.gap) { setEventGapObserved(true); failures.push(messages[language].eventGap); }
+      async function read<T>(load: () => Promise<T>, apply: (value: T) => void, affectsConnection = false) {
+        try {
+          const value = await load();
+          if (isCurrent()) apply(value);
+        } catch (error) { readFailure(error, affectsConnection); }
       }
-      if (projectRecords.status === 'fulfilled') setProjects(projectRecords.value);
-      if (nextConnections.status === 'fulfilled') setConnections(nextConnections.value);
-      if (nextSessions.status === 'fulfilled') { setSessions(nextSessions.value); setSessionsFresh(true); }
+      async function readHistory() {
+        const latest = Math.max(0, snapshot.sequence - 100);
+        const pinned = eventRequestCursor.current;
+        let cursor = pinned ?? latest;
+        function resetCursor() {
+          if (eventIsCurrent()) {
+            eventRequestCursor.current = undefined;
+            setEventGapObserved(true);
+          }
+          cursor = latest;
+        }
+        try {
+          if (rewound || cursor > snapshot.sequence) resetCursor();
+          let batch;
+          try {
+            batch = await api.events(cursor);
+          } catch (error) {
+            if (!eventIsCurrent() || !(error instanceof DaemonError) || error.code !== 'STALE_REVISION' || cursor === latest) throw error;
+            resetCursor();
+            batch = await api.events(cursor);
+          }
+          if (batch.gap && cursor !== latest && eventIsCurrent()) {
+            resetCursor();
+            batch = await api.events(cursor);
+          }
+          if (!eventIsCurrent()) return;
+          setEventSequence(batch.sequence);
+          setEvents(earlierEventWindow(batch.events, []).events); setWindowReplacement(null); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor);
+          setNextEventCursor(batch.next_cursor); setEventPageMore(batch.next_cursor < batch.sequence);
+          setEventsFresh(!batch.gap);
+          if (batch.gap) { setEventGapObserved(true); failures.push(messages[language].eventGap); }
+        } catch (error) {
+          if (eventIsCurrent()) readFailure(error, false);
+        }
+      }
+      const selectedTaskId = selectionGeneration.current.id;
+      await Promise.all([
+        readHistory(),
+        read(api.projectsList, setProjects),
+        read(sessionApi.connectionsList, setConnections),
+        read(sessionApi.sessionsList, records => { setSessions(records); setSessionsFresh(true); }, true),
+        nextTaskPage && selectedTaskId && !freshIds.has(selectedTaskId)
+          ? read(() => api.taskGet(selectedTaskId), task => setTasks(current => {
+            if (task.id !== selectedTaskId || selectionGeneration.current.id !== selectedTaskId) return current;
+            return current.some(row => row.id === task.id)
+              ? current.map(row => row.id === task.id && row.revision <= task.revision ? task : row)
+              : [...current, task];
+          }))
+          : undefined,
+      ]);
+      if (!isCurrent()) return;
+      if (disconnected) {
+        reconnectFailures.current += 1;
+        setStatus('disconnected');
+      } else {
+        reconnectFailures.current = 0;
+      }
       setError(failures.join(' '));
-    } catch (e) {
-      if (request !== refreshSequence.current) return;
-      setStatus('disconnected'); setError(e instanceof Error ? e.message : String(e));
+    } catch (error) {
+      if (!isCurrent()) return;
+      reconnectFailures.current += 1;
+      setStatus('disconnected');
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (isCurrent()) setRefreshing(false);
     }
   }, [language]);
   useEffect(() => { void refresh(); }, [refresh]);
+  const pollWhileConnected = !!selectedId || tasks.some(task => activeStates.has(task.state) || task.state === 'cancel_requested');
   useEffect(() => {
-    if (status !== 'connected' || busy || dialog) return;
-    if (!selectedId && !tasks.some(task => activeStates.has(task.state) || task.state === 'cancel_requested')) return;
-    const timer = setTimeout(() => void refresh(true), 1500);
+    if (refreshing || busy || loadingTaskPage || status === 'connecting') return;
+    if (status === 'connected' && dialog) return;
+    const delay = status === 'disconnected'
+      ? 1500 * 2 ** Math.min(Math.max(0, reconnectFailures.current - 1), 3)
+      : pollWhileConnected ? 1500 : 5000;
+    const timer = setTimeout(() => void refresh(true), delay);
     return () => clearTimeout(timer);
-  }, [tasks, selectedId, status, busy, dialog, refresh]);
+  }, [pollWhileConnected, status, busy, dialog, refreshing, loadingTaskPage, refresh]);
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
     try { localStorage.setItem('agentbaton.language', language); } catch { /* UI storage failure never changes execution authority. */ }
@@ -314,6 +406,7 @@ export function App() {
       await acknowledgeTaskMessage(result.id, key).catch(() => { /* Refresh will show the retained receipt. */ });
       await refresh(true);
     } catch (e) {
+      if (e instanceof DaemonError && e.code === 'TASK_MESSAGE_DISCARDED') messageKeys.current.delete(fingerprint);
       if(dispatched&&(!(e instanceof DaemonError)||e.code==='OUTCOME_UNKNOWN'||!['none','not_started'].includes(e.sideEffectState)))setUncertainSessions(current=>new Set([...current,observed.id]));
       if(selectionGeneration.current.epoch===selectionEpoch&&currentTask.current?.id===observedTask.id)showError(e);
     } finally {sendLock.current=false;changeSendBusy(false);}
@@ -330,17 +423,27 @@ export function App() {
   async function cancelTask(task: Task) {
     if(!['draft','running','outcome_unknown'].includes(task.state))return;
     setBusy(true); setError('');
-    try { await api.cancel(task, crypto.randomUUID()); await refresh(); }
-    catch (e) { showError(e); }
+    const intent = cancelRequests.current.get(task.id) ?? { task, key: crypto.randomUUID() };
+    cancelRequests.current.set(task.id, intent);
+    try {
+      await api.cancel(intent.task, intent.key);
+      cancelRequests.current.delete(task.id);
+      await refresh();
+    } catch (error) {
+      if (error instanceof DaemonError && ['none', 'not_started'].includes(error.sideEffectState)) {
+        cancelRequests.current.delete(task.id);
+      }
+      showError(error);
+    }
     finally { setBusy(false); }
   }
   async function loadEarlier() {
     setBusy(true);
-    const request = ++refreshSequence.current;
+    const request = ++eventReadSequence.current;
     setEventsFresh(false);
     try {
       const cursor = Math.max(0, earliestCursor - 100), batch = await api.events(cursor);
-      if (request !== refreshSequence.current) return;
+      if (request !== eventReadSequence.current) return;
       if (batch.gap) { setEventGapObserved(true); setError(t.eventGap); return; }
       const older = batch.events.filter(event => event.sequence <= earliestCursor);
       if (!older.length) { setEventGapObserved(true); setError(t.eventGap); return; }
@@ -354,11 +457,11 @@ export function App() {
   }
   async function loadNextEvents() {
     setBusy(true);
-    const request = ++refreshSequence.current;
+    const request = ++eventReadSequence.current;
     setEventsFresh(false);
     try {
       const cursor = nextEventCursor, batch = await api.events(cursor);
-      if (request !== refreshSequence.current) return;
+      if (request !== eventReadSequence.current) return;
       if (batch.gap || (batch.next_cursor <= cursor && batch.sequence > cursor)) { setEventGapObserved(true); setError(t.eventGap); return; }
       setEventSequence(batch.sequence);
       setEvents(earlierEventWindow(batch.events, []).events); setWindowReplacement(null); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor); setNextEventCursor(batch.next_cursor); setEventPageMore(batch.next_cursor < batch.sequence); eventRequestCursor.current = cursor;
@@ -366,7 +469,40 @@ export function App() {
     } catch (e) { showError(e); }
     finally { setBusy(false); }
   }
-  function openTask(id: string) { eventRequestCursor.current = undefined; setSelectedId(id); setGoal(''); setTab('conversation'); setView('tasks'); setDialog(null); setMobileNav(false); createKey.current = null; }
+  async function loadMoreTasks() {
+    if (!taskPageCursor || loadingTaskPage || refreshing || status !== 'connected') return;
+    const request = refreshSequence.current;
+    setLoadingTaskPage(true);
+    try {
+      const page = await api.tasksPage(taskPageCursor);
+      if (request !== refreshSequence.current) return;
+      if (snapshotSequence.current !== null && page.sequence < snapshotSequence.current) {
+        await refresh(true);
+        return;
+      }
+      loadedOlderTasks.current = true;
+      setTaskPageCursor(page.next_cursor);
+      setTasks(current => {
+        const known = new Set(current.map(task => task.id));
+        return [...current, ...page.tasks.filter(task => !known.has(task.id))];
+      });
+    } catch (error) { showError(error); }
+    finally { setLoadingTaskPage(false); }
+  }
+  function openTask(id: string) {
+    eventRequestCursor.current = undefined;
+    setSelectedId(id); setGoal(''); setTab('conversation'); setView('tasks'); setDialog(null); setMobileNav(false); createKey.current = null;
+    if (latestTaskIds.current.has(id) || status !== 'connected') return;
+    const seen = snapshotSequence.current;
+    void api.taskGet(id).then(task => {
+      if (task.id !== id || (seen !== null && snapshotSequence.current !== null && snapshotSequence.current < seen)) return;
+      setTasks(current => {
+        const existing = current.find(row => row.id === id);
+        if (!existing) return [...current, task];
+        return existing.revision < task.revision ? current.map(row => row.id === id ? task : row) : current;
+      });
+    }).catch(showError);
+  }
   function viewNotificationEvent(eventId: string) { setFocusedEventId(eventId); setFocusedEventRequest(current => current + 1); setView('history'); setSelectedId(undefined); setDialog(null); setMobileNav(false); }
   function navigate(next: View) { if (next !== 'history') eventRequestCursor.current = undefined; setView(next); setSelectedId(undefined); setMobileNav(false); setGoal(''); createKey.current = null; }
   const filtered = tasks.filter(task => {
@@ -381,6 +517,38 @@ export function App() {
     .filter(event => event.kind === 'session.message_queued')
     .map(event => (event.payload as { turn_id?: string } | null)?.turn_id));
   const recoveredForTask = recoveredMessages.filter(receipt => receipt.task_id === selected?.id);
+  const pendingForTask = pendingMessages.filter(pending => selectedSessions.some(session => session.id === pending.session_id));
+  async function discardSavedMessage(pending: PendingTaskMessage) {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await resolveTaskMessage(pending);
+      if (result === 'discarded') {
+        for (const [fingerprint, key] of messageKeys.current) {
+          if (key === pending.request_key) messageKeys.current.delete(fingerprint);
+        }
+      }
+      setConfirmDiscard(undefined);
+      await refresh(true);
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function taskBySessionLabel(pending: PendingTaskMessage) {
+    const recordedSession = sessions.find(session => session.id === pending.session_id);
+    return tasks.find(task => task.id === recordedSession?.task_id)?.goal ?? pending.session_id;
+  }
+  function messageResolutionControls(pending: PendingTaskMessage) {
+    return confirmDiscard === pending.request_key
+      ? <div key={pending.request_key}>
+        <p>{language === 'zh' ? '若消息已提交，将显示原回执。否则会放弃这条待发送消息。' : 'If the message was committed, AgentBaton will show its receipt. Otherwise it will discard the pending send.'}</p>
+        <button type="button" disabled={busy || status !== 'connected'} onClick={() => void discardSavedMessage(pending)}>{language === 'zh' ? '确认核对并放弃' : 'Confirm check and discard'}</button>
+        <button type="button" disabled={busy} onClick={() => setConfirmDiscard(undefined)}>{c.close}</button>
+      </div>
+      : <button type="button" key={pending.request_key} disabled={busy || status !== 'connected'} onClick={() => setConfirmDiscard(pending.request_key)}>{language === 'zh' ? '核对或放弃待发送消息' : 'Check or discard pending message'}</button>;
+  }
   const recoveryLabels = language === 'zh'
     ? { received: '已找回任务消息回执', acknowledge: '确认已查看', review: '请确认已查看找回的回执，再发送下一条消息。', pending: '有任务消息等待核对回执。刷新可重新查询。', unavailable: '任务消息回执暂不可用。请刷新后再发送。' }
     : { received: 'Task message receipt recovered', acknowledge: 'Mark as seen', review: 'Mark the recovered receipt as seen before sending another message.', pending: 'A task message is awaiting its receipt. Refresh to check again.', unavailable: 'Task message recovery is unavailable. Refresh before sending.' };
@@ -402,15 +570,20 @@ export function App() {
   const intentTask=taskIntent&&selectedId===taskIntent.taskId?tasks.find(task=>task.id===taskIntent.taskId&&task.project_id===taskIntent.projectId):undefined;
   const dialogTitle = dialog === 'standalone' ? standaloneConversationMessages[language].title : dialog === 'projects' ? c.projectSettings : dialog === 'execution' ? c.execution : dialog === 'search' ? c.searchTasks : dialog === 'conversion' ? c.convertTitle : c.settings;
   const matches = query.trim() ? tasks.filter(task => task.goal.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : tasks;
-  const eventPager = <>{windowReplacement && <p role="status">{windowReplacement === 'bytes' ? t.windowBudget : t.windowLimit}</p>}{byteLimitedPage && <p role="status">{t.bytePageLimit}</p>}{eventPageMore && <div className="event-page-controls"><p className="hint">{t.eventPageMore}</p><button onClick={() => void loadNextEvents()} disabled={busy || status !== 'connected'}>{t.nextEvents}</button></div>}</>;
+  const eventPager = <>{eventGapObserved && <p role="status">{language === 'zh' ? '事件历史有缺口。刷新可重新读取最近一页。' : 'Event history has a gap. Refresh to reload the recent page.'}</p>}{windowReplacement && <p role="status">{windowReplacement === 'bytes' ? t.windowBudget : t.windowLimit}</p>}{byteLimitedPage && <p role="status">{t.bytePageLimit}</p>}{eventPageMore && <div className="event-page-controls"><p className="hint">{t.eventPageMore}</p><button onClick={() => void loadNextEvents()} disabled={busy || status !== 'connected'}>{t.nextEvents}</button></div>}</>;
   return <div className={`shell${navCollapsed ? ' nav-collapsed' : ''}${mobileNav ? ' mobile-nav-open' : ''}`}>
-    <header className="appbar"><div className="brand"><svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 19 11 4h5L8 19Zm9 1 7-13h4l-7 13Z" /></svg><span>AgentBaton</span></div><button className="icon-button nav-toggle" aria-label={c.toggleNav} aria-expanded={mobileLayout ? mobileNav : !navCollapsed} onClick={() => { if (mobileLayout) setMobileNav(value => !value); else setNavCollapsed(value => !value); }}><Icon name="panel" /></button><div className="location" /><span className={`connection task-notifications-connection ${status}`} role="status"><span className="status-dot" />{status === 'disconnected' ? c.offline : t[status]}</span><TaskNotifications tasks={tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} />{status !== 'disconnected' && <button className="icon-button" aria-label={t.refresh} disabled={busy} onClick={() => void refresh()}><Icon name="refresh" /></button>}</header>
+    <header className="appbar"><div className="brand"><svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 19 11 4h5L8 19Zm9 1 7-13h4l-7 13Z" /></svg><span>AgentBaton</span></div><button className="icon-button nav-toggle" aria-label={c.toggleNav} aria-expanded={mobileLayout ? mobileNav : !navCollapsed} onClick={() => { if (mobileLayout) setMobileNav(value => !value); else setNavCollapsed(value => !value); }}><Icon name="panel" /></button><div className="location" /><span className={`connection task-notifications-connection ${status}`} role="status"><span className="status-dot" />{status === 'disconnected' ? c.offline : t[status]}</span><TaskNotifications tasks={taskSnapshotLimited ? tasks.filter(task => latestTaskIds.current.has(task.id)) : tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: taskSnapshotLimited || eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} />{status !== 'disconnected' && <button className="icon-button" aria-label={t.refresh} disabled={busy} onClick={() => void refresh()}><Icon name="refresh" /></button>}</header>
     {mobileNav && <button className="mobile-nav-dismiss" aria-label={c.close} onClick={() => setMobileNav(false)} />}
     <aside className="sidebar"><div className="sidebar-top"><button className="new-button" aria-label={c.newTask} title={`${c.newTask} (⌘N)`} onClick={newTask}><Icon name="plus" /><span>{c.newTask}</span></button><button className="nav-item" aria-label={c.search} title={`${c.search} (⌘K)`} onClick={() => { setQuery(''); setDialog('search'); }}><Icon name="search" /><span>{c.search}</span></button></div><nav aria-label={language === 'zh' ? '主导航' : 'Main navigation'}>{nav.map(([item, icon, label]) => <button className="nav-item" key={item} aria-current={view === item ? 'page' : undefined} onClick={() => navigate(item)} title={label}><Icon name={icon} /><span>{label}</span></button>)}</nav><div className="sidebar-projects"><div className="sidebar-label">{t.projects}</div><button className="nav-item" onClick={() => setDialog('projects')} title={c.projectSettings}><Icon name="plus" /><span>{c.projectSettings}</span></button>{projects.filter(project => !project.archived).map(project => <button className="nav-item" key={project.id} aria-pressed={projectId === project.id} onClick={() => { setProjectId(current => current === project.id ? '' : project.id); navigate('work'); }} title={project.name}><Icon name="folder" /><span>{project.name}</span></button>)}</div><div className="sidebar-bottom"><button className="nav-item" aria-current={view === 'quick' ? 'page' : undefined} onClick={() => navigate('quick')} title={c.quick}><Icon name="chat" /><span>{c.quick}</span></button><button className="nav-item" onClick={() => openSettings()} title={c.settings}><Icon name="settings" /><span>{c.settings}</span></button></div></aside>
     <main className="main"><div className={`page-scroll${showingCanvas ? ' has-composer' : ''}`}><div className="canvas">
       <RecoveryBanner language={language} controller={recovery} onOpen={() => openSettings('recovery')} />
       {messageRecoveryUnavailable && <p role="status">{recoveryLabels.unavailable}</p>}
       {!selected && uncertainSessions.size > recoveredMessages.length && <p role="status">{recoveryLabels.pending}</p>}
+      {pendingMessages.filter(pending => !selected || !sessions.some(session => session.id === pending.session_id)).map(pending => (
+        <div key={pending.request_key} className="task-next">
+          <p>{taskBySessionLabel(pending)}</p>{messageResolutionControls(pending)}
+        </div>
+      ))}
       {!selected && recoveredMessages.map(receipt => (
         <p key={receipt.turn_id} role="status">
           <button type="button" onClick={() => openTask(receipt.task_id)}>{recoveryLabels.received}</button>
@@ -441,6 +614,8 @@ export function App() {
           {filter === 'all' ? projectId ? c.emptyProject : c.emptyTasks : c.noMatches}
           {filter !== 'all' && <button type="button" className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</button>}
         </p>}
+        {tasks.some(task => !latestTaskIds.current.has(task.id)) && <p className="hint">{language === 'zh' ? '较早任务显示上次读取的状态。打开任务可立即刷新。' : 'Earlier tasks show their last read status. Open a task to refresh it.'}</p>}
+        {taskPageCursor && <button className="text-button" type="button" disabled={refreshing || loadingTaskPage || status !== 'connected'} onClick={() => void loadMoreTasks()}>{language === 'zh' ? '加载更早的任务' : 'Load earlier tasks'}</button>}
       </>}
       {showingCanvas && selected && <section className="task-thread" data-testid="task-thread" data-task-id={selected.id}><div className="thread-back"><button className="text-button" onClick={() => setSelectedId(undefined)}><Icon name="back" />{c.back}</button></div><div className="thread-heading"><h1>{selected.goal}</h1><span className={`task-state state-${taskPhase}`}><span className="status-dot" />{stateText(taskPhase!)}</span></div><div className="thread-tabs" role="tablist" aria-label={language === 'zh' ? '任务内容' : 'Task content'}>{(['conversation', 'artifacts', 'details'] as const).map(item => <button key={item} role="tab" aria-selected={tab === item} tabIndex={tab === item ? 0 : -1} id={`tab-${item}`} aria-controls={`panel-${item}`} onKeyDown={event => {
         const order: Tab[] = ['conversation', 'artifacts', 'details'];
@@ -466,6 +641,7 @@ export function App() {
                 } else if (selected.project_id) navigateTask(selected, 'review');
               }}>{c.reconcile}</button>
             </div> : null}
+            {pendingForTask.map(messageResolutionControls)}
             {selectedConnection && <p className="thread-agent">{selectedConnection.name}</p>}
             <div className="conversation" aria-busy={history.loading}>
               {history.before !== null && <button className="text-button" type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadEarlier}>{c.olderMessages}</button>}

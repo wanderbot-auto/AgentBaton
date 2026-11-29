@@ -715,7 +715,102 @@ impl Store {
         })
         .collect()
     }
+    /// Page by an existing task ID so insertions cannot shift already-read rows.
+    pub fn task_page(
+        &self,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<(Vec<Task>, Option<String>)> {
+        if !(1..=1000).contains(&limit) {
+            return Err(CoreError::new(
+                "INVALID_REQUEST",
+                "Task page limit must be 1 through 1000",
+            ));
+        }
+        let before_rowid = before
+            .map(|id| {
+                self.conn
+                    .query_row("SELECT rowid FROM tasks WHERE id=?1", [id], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .optional()
+                    .map_err(db_error)?
+                    .ok_or_else(|| {
+                        CoreError::new("STALE_REVISION", "Task page cursor is unavailable")
+                    })
+            })
+            .transpose()?;
+        let sql = if before_rowid.is_some() {
+            "SELECT document FROM tasks WHERE rowid<?1 ORDER BY rowid DESC LIMIT ?2"
+        } else {
+            "SELECT document FROM tasks ORDER BY rowid DESC LIMIT ?2"
+        };
+        let mut stmt = self.conn.prepare_cached(sql).map_err(db_error)?;
+        let rows = stmt
+            .query_map(params![before_rowid, limit + 1], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(db_error)?;
+        let mut tasks = Vec::new();
+        let mut remaining = MAX_EVENT_PAGE_BYTES;
+        for row in rows {
+            let raw = row.map_err(db_error)?;
+            if tasks.len() == limit as usize || raw.len() > remaining {
+                let cursor = tasks
+                    .last()
+                    .map(|task: &Task| task.id.clone())
+                    .ok_or_else(|| {
+                        CoreError::new("RESOURCE_LIMIT", "A task exceeds the bounded task page")
+                    })?;
+                return Ok((tasks, Some(cursor)));
+            }
+            remaining -= raw.len();
+            let task = decode(&raw)?;
+            crate::goal_store::verify_task_acceptance_state(&self.conn, &task)?;
+            tasks.push(task);
+        }
+        Ok((tasks, None))
+    }
+
     pub fn cancel(&mut self, id: &str, expected_revision: u64) -> Result<Task> {
+        self.cancel_task_request(id, expected_revision, None)
+            .map(|(task, _)| task)
+    }
+
+    pub(crate) fn cancel_task_request(
+        &mut self,
+        id: &str,
+        expected_revision: u64,
+        key: Option<&str>,
+    ) -> Result<(Task, bool)> {
+        let scope = format!("local:{id}:tasks.cancel");
+        let payload = encode(&json!({"expected_revision":expected_revision}))?;
+        if let Some(key) = key {
+            if key.is_empty() || key.len() > 256 {
+                return Err(CoreError::new(
+                    "INVALID_REQUEST",
+                    "Invalid task cancellation key",
+                ));
+            }
+            let prior: Option<(String, String)> = self
+                .conn
+                .query_row(
+                    "SELECT payload,result FROM idempotency WHERE scope=?1 AND key=?2",
+                    params![scope, key],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(db_error)?;
+            if let Some((prior_payload, result)) = prior {
+                if prior_payload != payload {
+                    return Err(CoreError::new(
+                        "CONFIG_CONFLICT",
+                        "Cancellation key already used with another revision",
+                    ));
+                }
+                return Ok((decode(&result)?, false));
+            }
+        }
         let mut task = self.get(id)?;
         if task.revision != expected_revision {
             return Err(CoreError::new(
@@ -727,7 +822,15 @@ impl Store {
             task.state,
             TaskState::Accepted | TaskState::Cancelled | TaskState::CancelRequested
         ) {
-            return Ok(task);
+            if let Some(key) = key {
+                self.conn
+                    .execute(
+                        "INSERT INTO idempotency(scope,key,payload,result) VALUES(?1,?2,?3,?4)",
+                        params![scope, key, payload, encode(&task)?],
+                    )
+                    .map_err(db_error)?;
+            }
+            return Ok((task, true));
         }
         let active:i64=self.conn.query_row("SELECT count(*) FROM attempts a JOIN dispatch_intents d ON d.attempt_id=a.id WHERE a.task_id=?1 AND d.state!='stopped'",[id],|r|r.get(0)).map_err(db_error)?;
         let command_active:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM command_validation_runs WHERE task_id=?1 AND state IN('prepared','running','cancel_requested','outcome_unknown'))",[id],|r|r.get(0)).map_err(db_error)?;
@@ -758,8 +861,15 @@ impl Store {
             },
             json!({"stop_evidence":if no_attempt {Some("no_attempt_dispatched")} else {None}}),
         )?;
+        if let Some(key) = key {
+            tx.execute(
+                "INSERT INTO idempotency(scope,key,payload,result) VALUES(?1,?2,?3,?4)",
+                params![scope, key, payload, encode(&task)?],
+            )
+            .map_err(db_error)?;
+        }
         tx.commit().map_err(db_error)?;
-        Ok(task)
+        Ok((task, true))
     }
     // Called only after owned planning settlement. A stop request is not stop
     // evidence: every mapped planning worker and other task intent must already
@@ -808,6 +918,41 @@ impl Store {
         after: Option<u64>,
         limit: u32,
     ) -> Result<Value> {
+        self.scoped_task_history(task_id, None, before, after, limit)
+    }
+
+    pub(crate) fn session_history(
+        &self,
+        task_id: &str,
+        session_id: &str,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<Value> {
+        let belongs = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND task_id=?2)",
+                params![session_id, task_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(db_error)?;
+        if !belongs {
+            return Err(CoreError::new(
+                "NOT_FOUND",
+                "Session does not belong to the selected task",
+            ));
+        }
+        self.scoped_task_history(task_id, Some(session_id), before, None, limit)
+    }
+
+    fn scoped_task_history(
+        &self,
+        task_id: &str,
+        session_id: Option<&str>,
+        before: Option<u64>,
+        after: Option<u64>,
+        limit: u32,
+    ) -> Result<Value> {
         const MAX_SAFE_SEQUENCE: u64 = 9_007_199_254_740_991;
         if !(1..=100).contains(&limit)
             || (before.is_some() && after.is_some())
@@ -834,13 +979,18 @@ impl Store {
             return Ok(json!({"task_id":task_id,"events":[],"next_cursor":null}));
         }
         let order = if after.is_some() { "ASC" } else { "DESC" };
-        let sql = format!(
-            "SELECT sequence,octet_length(document) FROM events
-             WHERE sequence>?2 AND sequence<?3
+        let filter = if session_id.is_some() {
+            "AND json_extract(document,'$.aggregate_id')=?5"
+        } else {
+            "AND (?5 IS NULL)
              AND json_extract(document,'$.kind') IN ('session.message_queued','session.update')
              AND json_extract(document,'$.aggregate_id') IN (SELECT id FROM sessions WHERE task_id=?1)
              AND (json_extract(document,'$.kind')='session.message_queued'
-                  OR json_extract(document,'$.payload.update.kind.kind')='agent_text')
+                  OR json_extract(document,'$.payload.update.kind.kind')='agent_text')"
+        };
+        let sql = format!(
+            "SELECT sequence,octet_length(document) FROM events
+             WHERE sequence>?2 AND sequence<?3 {filter}
              ORDER BY sequence {order} LIMIT ?4"
         );
         let mut query = self.conn.prepare_cached(&sql).map_err(db_error)?;
@@ -850,7 +1000,8 @@ impl Store {
                     task_id,
                     after.unwrap_or(0) as i64,
                     before.unwrap_or(MAX_SAFE_SEQUENCE) as i64,
-                    limit + 1
+                    limit + 1,
+                    session_id
                 ],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
             )
@@ -892,7 +1043,11 @@ impl Store {
         if after.is_none() {
             events.reverse();
         }
-        Ok(json!({"task_id":task_id,"events":events,"next_cursor":next_cursor}))
+        let mut page = json!({"task_id":task_id,"events":events,"next_cursor":next_cursor});
+        if let Some(session_id) = session_id {
+            page["session_id"] = json!(session_id);
+        }
+        Ok(page)
     }
 
     pub fn events(&self, cursor: u64, limit: u32) -> Result<Value> {

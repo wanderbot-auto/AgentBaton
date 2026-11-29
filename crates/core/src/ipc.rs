@@ -263,10 +263,26 @@ struct Events {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TaskPage {
+    before: Option<String>,
+    #[serde(default = "default_limit")]
+    limit: u32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TaskHistory {
     task_id: String,
     before: Option<u64>,
     after: Option<u64>,
+    #[serde(default = "default_limit")]
+    limit: u32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionHistory {
+    task_id: String,
+    session_id: String,
+    before: Option<u64>,
     #[serde(default = "default_limit")]
     limit: u32,
 }
@@ -1596,6 +1612,10 @@ impl Daemon {
                 empty(&r.params)?;
                 Ok(json!(self.store.list_sessions()?))
             }
+            "sessions.history" => {
+                let p: SessionHistory = params(r.params)?;
+                self.store.session_history(&p.task_id, &p.session_id, p.before, p.limit)
+            }
             "sessions.get" => {
                 let p: SessionId = params(r.params)?;
                 Ok(json!(self.store.get_session(&p.session_id)?))
@@ -1612,6 +1632,13 @@ impl Daemon {
                     self.store.recover_saved_task_message(intent).unwrap_or(Value::Null)
                 }).collect();
                 Ok(json!(receipts))
+            }
+            "sessions.resolve_saved_message" => {
+                if r.expected_revision.is_some() || r.idempotency_key.is_some() {
+                    return Err(invalid());
+                }
+                let intent: TaskMessageIntent = params(r.params)?;
+                Ok(json!(self.store.resolve_task_message(&intent)?))
             }
             "sessions.send_receipt" => {
                 let p: SendSession = params(r.params)?;
@@ -1757,6 +1784,13 @@ impl Daemon {
                     &key
                 )?))
             }
+            "tasks.start_receipt" => {
+                let p: CreateSession = params(r.params)?;
+                let revision = r.expected_revision.ok_or_else(invalid)?;
+                let key = r.idempotency_key.as_deref().ok_or_else(invalid)?;
+                let payload = crate::storage::encode(&(revision, &p))?;
+                Ok(json!(self.store.task_start_replay(&p.task_id, key, &payload)?))
+            }
             "tasks.start" => {
                 let p: CreateSession = params(r.params)?;
                 let revision = r.expected_revision.ok_or_else(invalid)?;
@@ -1783,6 +1817,11 @@ impl Daemon {
                 empty(&r.params)?;
                 Ok(json!(self.store.list()?))
             }
+            "tasks.page" => {
+                let p: TaskPage = params(r.params)?;
+                let (tasks, next) = self.store.task_page(p.before.as_deref(), p.limit)?;
+                Ok(json!({"tasks":tasks,"next_cursor":next,"sequence":self.store.sequence()?}))
+            }
             "tasks.get" => {
                 let p: TaskId = params(r.params)?;
                 Ok(json!(self.store.get(&p.task_id)?))
@@ -1790,9 +1829,11 @@ impl Daemon {
             "tasks.cancel" => {
                 let p: TaskId = params(r.params)?;
                 let rev = r.expected_revision.ok_or_else(invalid)?;
-                let task = self.store.cancel(&p.task_id, rev)?;
-                self.command_workers.cancel_task(&task.id);
-                self.data_workers.cancel_task(&task.id);
+                let (task, original) = self.store.cancel_task_request(&p.task_id, rev, r.idempotency_key.as_deref())?;
+                if original {
+                    self.command_workers.cancel_task(&task.id);
+                    self.data_workers.cancel_task(&task.id);
+                }
                 Ok(json!(task))
             }
             "tasks.history" => {
@@ -1806,8 +1847,9 @@ impl Daemon {
             "system.background" => background_read(&r, &self.token, &self.store, &self.background_identity, self.has_provider_workers()),
             "system.snapshot" => {
                 empty(&r.params)?;
+                let (tasks, next) = self.store.task_page(None, 1000)?;
                 Ok(
-                    json!({"tasks":self.store.list()?,"sequence":self.store.sequence()?,"api_version":API_VERSION,"database_schema_version":self.store.conn.pragma_query_value(None,"user_version",|row|row.get::<_,u32>(0)).map_err(crate::storage::db_error)?}),
+                    json!({"tasks":tasks,"tasks_next_cursor":next,"sequence":self.store.sequence()?,"api_version":API_VERSION,"database_schema_version":self.store.conn.pragma_query_value(None,"user_version",|row|row.get::<_,u32>(0)).map_err(crate::storage::db_error)?}),
                 )
             }
             _ => Err(CoreError::new(
@@ -1939,6 +1981,7 @@ pub fn recover_task_messages(runtime_dir: &Path) -> Result<Value> {
     let messages = journal.task_messages()?;
     let intents = messages.entries();
     let mut pending = Vec::new();
+    let mut pending_requests = Vec::new();
     let mut recovered = Vec::new();
     let response = if intents.is_empty() {
         Value::Null
@@ -1954,9 +1997,61 @@ pub fn recover_task_messages(runtime_dir: &Path) -> Result<Value> {
             recovered.push(receipt);
         } else {
             pending.push(intent.session_id.clone());
+            pending_requests
+                .push(json!({"session_id":intent.session_id,"request_key":intent.request_key}));
         }
     }
-    Ok(json!({"pending_sessions": pending, "recovered": recovered}))
+    Ok(
+        json!({"pending_sessions": pending, "pending_requests": pending_requests, "recovered": recovered}),
+    )
+}
+
+/// Derive the start key from the authorized selection so an identical desktop
+/// request can be reconciled after reopening the execution controls.
+pub fn start_task_with_receipt_recovery(
+    runtime_dir: &Path,
+    request: Value,
+    revision: u64,
+) -> Value {
+    let key = format!(
+        "desktop-start:{}",
+        agentbaton_workspaces::validation::sha256(
+            json!([revision, request]).to_string().as_bytes()
+        )
+    );
+    let mut frame = json!({"method":"tasks.start","params":request,"expected_revision":revision,"idempotency_key":key});
+    let response = call(runtime_dir, frame.clone()).unwrap_or_else(
+        |error| json!({"request_id":null,"error":error,"revision":0,"warnings":[]}),
+    );
+    if response["error"]["side_effect_state"] == "unknown" {
+        frame["method"] = json!("tasks.start_receipt");
+        if let Ok(receipt) = call(runtime_dir, frame) {
+            if receipt["result"].is_object() && receipt.get("error").is_none() {
+                return receipt;
+            }
+        }
+    }
+    response
+}
+
+/// Reconcile the exact saved intent through an authenticated write before clearing it.
+pub fn resolve_saved_task_message(
+    runtime_dir: &Path,
+    session_id: &str,
+    key: &str,
+) -> Result<crate::sessions::TaskMessageResolution> {
+    let journal = ClientRecoveryJournal::new(runtime_dir)?;
+    journal.resolve_task_message(session_id, key, |intent| {
+        let response = call(
+            runtime_dir,
+            json!({"method":"sessions.resolve_saved_message","params":intent}),
+        )?;
+        if let Some(error) = response.get("error") {
+            return Err(CoreError::deserialize(error).unwrap_or_else(|_| CoreError::transport()));
+        }
+        crate::sessions::TaskMessageResolution::deserialize(&response["result"])
+            .map_err(|_| CoreError::transport())
+    })
 }
 
 /// Clear only the exact marker acknowledged by the renderer, after validating
@@ -2063,6 +2158,9 @@ fn is_read_only_method(method: Option<&str>) -> bool {
                 | "data_workspaces.list"
                 | "events.subscribe"
                 | "tasks.history"
+                | "sessions.history"
+                | "tasks.page"
+                | "tasks.start_receipt"
                 | "factory_child_goals.get"
                 | "factory_child_goals.list"
                 | "factory_child_plans.context"
@@ -2140,9 +2238,9 @@ fn unverified_write_reply(mut error: CoreError, has_key: bool) -> CoreError {
 pub fn call(runtime_dir: &Path, command: Value) -> Result<Value> {
     let method = command["method"].as_str();
     let session_send = matches!(method, Some("sessions.send" | "sessions.send_recoverable"));
-    let session_receipt = matches!(
+    let strict_receipt = matches!(
         method,
-        Some("sessions.send_receipt" | "sessions.saved_message_receipts")
+        Some("sessions.send_receipt" | "sessions.saved_message_receipts" | "tasks.start_receipt")
     );
     let is_write = !is_read_only_method(method);
     let has_key = command["idempotency_key"]
@@ -2205,7 +2303,7 @@ pub fn call(runtime_dir: &Path, command: Value) -> Result<Value> {
     let raw = read_frame(&stream, MAX_REPLY_FRAME).map_err(unverified)?;
     let response: Value =
         serde_json::from_str(&raw).map_err(|_| unverified(CoreError::transport()))?;
-    if (is_write || session_receipt) && response["request_id"] != object["request_id"] {
+    if (is_write || strict_receipt) && response["request_id"] != object["request_id"] {
         return Err(unverified(CoreError::transport()));
     }
     if is_write {

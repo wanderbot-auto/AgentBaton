@@ -451,6 +451,9 @@ fn ordinary_task_start_dispatches_exactly_once_after_ready_and_replays_receipt()
     let fixture = TaskStartScenario::prepare();
     let f = &fixture.scenario;
     let request = fixture.request("start-once");
+    let mut lookup = request.clone();
+    lookup["method"] = json!("tasks.start_receipt");
+    assert!(result(f.server.request(lookup.clone())).is_null());
     let mut raw = request.clone();
     raw["api_version"] = json!(agentbaton_core::ipc::API_VERSION);
     raw["request_id"] = json!("discard-task-start-reply");
@@ -463,7 +466,8 @@ fn ordinary_task_start_dispatches_exactly_once_after_ready_and_replays_receipt()
     // discard the original acknowledgement while the process waits for Ready.
     fixture.wait_for_new_session();
     drop(socket);
-    let receipt = result(f.server.request(request.clone()));
+    let receipt = result(f.server.request(lookup));
+    assert!(receipt.is_object());
     let id = receipt["session_id"].clone();
     assert_eq!(receipt["task_revision"], f.task["revision"]);
     assert_eq!(receipt["spec_revision"], f.task["spec_revision"]);
@@ -593,6 +597,84 @@ fn ordinary_task_start_refuses_managed_worktree_drift_before_first_goal() {
             && e["payload"]["code"] == "INPUT_CHANGED"));
     assert!(!fixture.control.join("prompts").exists());
     assert_eq!(result(f.server.request(request)), receipt);
+}
+
+#[test]
+fn discard_task_message_rejects_late_send_and_allows_a_fresh_key() {
+    let fixture = Scenario::new(10_000);
+    let session = fixture.create();
+    let ready = fixture.ready(&session["id"]);
+    let runtime = &fixture.server.runtime;
+    let initial_key = uuid::Uuid::new_v4().to_string();
+    let fresh_key = uuid::Uuid::new_v4().to_string();
+    let text = "task message resolution fixture";
+    let mut send = json!({
+        "method":"sessions.send",
+        "params":{"session_id":ready["id"],"text":text},
+        "expected_revision":ready["revision"],
+        "idempotency_key":initial_key,
+    });
+    let discarded = json!({
+        "method":"sessions.resolve_saved_message",
+        "params":{
+            "session_id":ready["id"],"request_key":initial_key,
+            "expected_revision":ready["revision"],
+            "text_sha256":agentbaton_workspaces::validation::sha256(text.as_bytes())
+        },
+    });
+    let first = result(fixture.server.request(discarded.clone()));
+    assert_eq!(first["state"], "discarded");
+    assert_eq!(result(fixture.server.request(discarded)), first);
+    assert_eq!(
+        fixture.server.request(send.clone())["error"]["code"],
+        "TASK_MESSAGE_DISCARDED"
+    );
+
+    send["idempotency_key"] = json!(fresh_key);
+    result(agentbaton_core::ipc::send_session_with_receipt_recovery(runtime, send).unwrap());
+    let resolved = agentbaton_core::ipc::resolve_saved_task_message(
+        runtime,
+        ready["id"].as_str().unwrap(),
+        &fresh_key,
+    )
+    .unwrap();
+    let agentbaton_core::sessions::TaskMessageResolution::Committed { receipt } = resolved else {
+        panic!("The occupied key must resolve the committed turn");
+    };
+    assert_eq!(receipt.text, text);
+    agentbaton_core::ipc::acknowledge_task_message(runtime, &receipt.session_id, &fresh_key)
+        .unwrap();
+    let records = result(
+        fixture
+            .server
+            .request(json!({"method":"events.subscribe","params":{"cursor":0,"limit":500}})),
+    );
+    let messages = records["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| {
+            event["kind"] == "session.message_queued" && event["aggregate_id"] == ready["id"]
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["payload"]["turn_id"], receipt.turn_id);
+    for index in 0..110 {
+        result(fixture.server.request(json!({"method":"tasks.create","params":{"goal":"Unrelated task"},"idempotency_key":format!("unrelated-{index}")})));
+    }
+    let mut history = json!({"method":"sessions.history","params":{"task_id":ready["task_id"],"session_id":ready["id"],"limit":100}});
+    let scoped = result(fixture.server.request(history.clone()));
+    assert_eq!(scoped["session_id"], ready["id"]);
+    assert!(scoped["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["payload"]["turn_id"] == receipt.turn_id));
+    history["params"]["task_id"] = json!("another-task");
+    assert_eq!(
+        fixture.server.request(history)["error"]["code"],
+        "NOT_FOUND"
+    );
 }
 
 #[test]

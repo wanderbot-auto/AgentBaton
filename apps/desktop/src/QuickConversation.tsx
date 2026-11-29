@@ -47,6 +47,7 @@ export function QuickConversation(props: Props) {
       floors.current.set(result.id,result.revision); keys.current.delete(fingerprint); setText(''); setFresh(null); setTick(value => value+1);
       await acknowledgeTaskMessage(result.id, key).catch(() => { /* Refresh will show the retained receipt. */ });
     } catch (failure) {
+      if (failure instanceof DaemonError && failure.code === 'TASK_MESSAGE_DISCARDED') keys.current.delete(fingerprint);
       const uncertain = !(failure instanceof DaemonError) || failure.code === 'OUTCOME_UNKNOWN' || !['none','not_started'].includes(failure.sideEffectState);
       if (uncertain) props.onUncertain(observed.id);
       setFresh(null); setError(uncertain ? t.uncertain : t.failed);
