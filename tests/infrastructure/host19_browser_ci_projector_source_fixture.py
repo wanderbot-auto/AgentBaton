@@ -112,8 +112,14 @@ def restore_compact_ui_source(path, raw, expected_path, current_hash, parent_has
 
 
 def restore_driver_before_labels19(path, raw):
-    raw = restore_compact_ui_source(path, raw, DRIVER_PATH, DRIVER_CURRENT_SHA256,
-        DRIVER_COMPACT_UI_PARENT_SHA256, DRIVER_COMPACT_UI_EDITS)
+    from tests.infrastructure.mantine_picker_source_fixture import restore_mantine_picker_source
+    restored = restore_mantine_picker_source(path, raw, error=ValueError)
+    if restored != raw and digest(restored) == DRIVER_COMPACT_UI_PARENT_SHA256:
+        checked_source(path, restored, DRIVER_PATH, DRIVER_COMPACT_UI_PARENT_SHA256)
+        raw = restored
+    else:
+        raw = restore_compact_ui_source(path, restored, DRIVER_PATH, DRIVER_CURRENT_SHA256,
+            DRIVER_COMPACT_UI_PARENT_SHA256, DRIVER_COMPACT_UI_EDITS)
     raw = replace(raw, b"Core19 Unix IPC", b"Core18 Unix IPC", count=2)
     raw = replace(raw,
         b"    platform = 'Linux' if sys.platform == 'linux' else 'macOS'\n"

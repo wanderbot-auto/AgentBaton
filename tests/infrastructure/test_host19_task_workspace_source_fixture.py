@@ -8,6 +8,7 @@ import unittest
 
 from tests.infrastructure import host19_task_workspace_source_fixture as I
 from tests.infrastructure import test_task_workspace_ci_evidence as F
+from tests.infrastructure.mantine_picker_source_fixture import restore_mantine_picker_source
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -27,15 +28,34 @@ class ExactSourceInverse(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 raw = (ROOT / path).read_bytes()
-                self.assertEqual(I.digest(raw), current)
+                self.assertEqual(I.digest(restore_mantine_picker_source(path, raw)), current)
                 self.assertEqual(I.digest(I.restore_schema18_source(path, raw)), previous)
                 self.assertEqual((ROOT / path).read_bytes(), raw)
 
     def test_ui_layer_restores_the_unchanged_schema19_driver(self):
         raw = (ROOT / I.DRIVER_PATH).read_bytes()
-        self.assertEqual(I.digest(I.restore_ui_navigation(raw)), I.DRIVER_CURRENT_SHA256)
+        predecessor = restore_mantine_picker_source(I.DRIVER_PATH, raw)
+        self.assertEqual(I.digest(predecessor), I.DRIVER_UI_SHA256)
+        self.assertEqual(I.digest(I.restore_ui_navigation(predecessor)), I.DRIVER_CURRENT_SHA256)
         with self.assertRaises(ValueError):
-            I.restore_ui_navigation(raw + b"\n")
+            I.restore_ui_navigation(predecessor + b"\n")
+
+    def test_exact_inline_predecessor_restores_the_same_schema18_driver(self):
+        raw = (ROOT / I.DRIVER_PATH).read_bytes()
+        compact = restore_mantine_picker_source(I.DRIVER_PATH, raw)
+        schema19 = I.restore_ui_navigation(compact)
+        inline = schema19.replace(
+            b"page.get_by_role('dialog', name='Execution & approval', exact=True)",
+            b"page.get_by_role('region', name='Execution & approval', exact=True)",
+        ).replace(
+            b"dialog.get_by_role('button', name='Close', exact=True).click()",
+            b"dialog.get_by_role('button', name='Back', exact=True).click()",
+        )
+        self.assertEqual(I.digest(inline), I.DRIVER_INLINE_SHA256)
+        self.assertEqual(I.restore_schema18_source(I.DRIVER_PATH, inline),
+                         I.restore_schema18_source(I.DRIVER_PATH, raw))
+        with self.assertRaises(ValueError):
+            I.restore_schema18_source(I.DRIVER_PATH, inline + b"\n")
 
     def test_unknown_bytes_partial_anchors_and_noncanonical_paths_are_refused(self):
         for path, anchor in ((I.DRIVER_PATH, I.CURRENT_DB_IMAGE),

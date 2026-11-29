@@ -1,4 +1,5 @@
 import { act,fireEvent,render,screen,waitFor } from '@testing-library/react';
+import { choosePickerOption } from './test-picker';
 import userEvent from '@testing-library/user-event';
 import { beforeEach,describe,it,expect,vi } from 'vitest';
 import { FactoryRuntime } from './FactoryRuntime';
@@ -23,7 +24,7 @@ async function expand(user:ReturnType<typeof userEvent.setup>,name:string){
   const summary=screen.getAllByText(name,{selector:'summary'}).find(node=>node.parentElement?.closest('details:not([open])') === node.parentElement);
   if(summary)await user.click(summary);
 }
-async function select(user:ReturnType<typeof userEvent.setup>,f:Fixture){await openSetup(user);await user.selectOptions(screen.getByLabelText(t.selectGrant),f.grant.id);await user.selectOptions(screen.getByLabelText(t.connections),f.connection.id);await user.selectOptions(screen.getByLabelText(t.workspaces),f.workspace.id);fireEvent.change(screen.getByLabelText(t.inputs),{target:{value:f.form.inputs}});fireEvent.change(screen.getByLabelText(t.outputs),{target:{value:f.form.outputs}});}
+async function select(user:ReturnType<typeof userEvent.setup>,f:Fixture){await openSetup(user);await choosePickerOption(user, screen.getByRole('combobox', { name: t.selectGrant }),f.grant.id);await choosePickerOption(user, screen.getByRole('combobox', { name: t.connections }),f.connection.id);await choosePickerOption(user, screen.getByRole('combobox', { name: t.workspaces }),f.workspace.id);fireEvent.change(screen.getByLabelText(t.inputs),{target:{value:f.form.inputs}});fireEvent.change(screen.getByLabelText(t.outputs),{target:{value:f.form.outputs}});}
 beforeEach(()=>{vi.resetAllMocks();});
 describe('Factory details UI, mocked transport only',()=>{
  it('is folded and makes no Factory/read setup requests before expansion',async()=>{const f=factoryFixture(),user=userEvent.setup();setup(f);render(<FactoryRuntime {...props(f)}/>);expect(factoryApi.list).not.toHaveBeenCalled();expect(sessionApi.grantsList).not.toHaveBeenCalled();await open(user);expect(factoryApi.list).toHaveBeenCalledOnce();expect(factoryApi.approve).not.toHaveBeenCalled();expect(factoryApi.start).not.toHaveBeenCalled();});

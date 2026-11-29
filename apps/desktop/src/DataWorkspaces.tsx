@@ -1,3 +1,4 @@
+import { Button, Code, Disclosure, DisclosureLabel, Fieldset, Form, Input, Textarea, Title } from './ui';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { DaemonError, type Project } from './api';
 import type { Language } from './i18n';
@@ -21,7 +22,7 @@ function fileNames(files: readonly { relative_path: string }[]) {
   return files.length > 3 ? `${names}, …` : names;
 }
 const unknown=(failure:unknown)=>!(failure instanceof DaemonError)||failure.code==='OUTCOME_UNKNOWN'||!['none','not_started'].includes(failure.sideEffectState);
-export function DataWorkspaces(props:Props){const [open,setOpen]=useState(false),[started,setStarted]=useState(false);return <section className="data-workspaces" data-testid="data-workspaces"><details onToggle={event=>{setOpen(event.currentTarget.open);if(event.currentTarget.open)setStarted(true);}}><summary><h3>{dataWorkspaceMessages[props.language].title}</h3></summary>{started&&<DataWorkspacePanel key={`${props.project.id}:${props.project.revision}`} {...props} expanded={open}/>}</details></section>;}
+export function DataWorkspaces(props:Props){const [open,setOpen]=useState(false),[started,setStarted]=useState(false);return <section className="data-workspaces" data-testid="data-workspaces"><Disclosure onToggle={event=>{setOpen(event.currentTarget.open);if(event.currentTarget.open)setStarted(true);}}><DisclosureLabel><Title order={3}>{dataWorkspaceMessages[props.language].title}</Title></DisclosureLabel>{started&&<DataWorkspacePanel key={`${props.project.id}:${props.project.revision}`} {...props} expanded={open}/>}</Disclosure></section>;}
 function DataWorkspacePanel({project,connected,language,onReady,expanded}:Props&{expanded:boolean}){
   const t=dataWorkspaceMessages[language],saved=intents.get(project.id);
   const copy = language === 'zh'
@@ -92,55 +93,55 @@ function DataWorkspacePanel({project,connected,language,onReady,expanded}:Props&
   function start(event:FormEvent){event.preventDefault();if(disabled||pending||!live||unresolved)return;try{void perform(operation('start','',project.revision,parseDataSelection(project,form)));}catch(failure){setError(failure instanceof DataFormError?t[failure.reason]:t.error);}}
   const state=(value:string,kind:'preview'|'copy')=>kind==='copy'&&value==='cancelled'?t.copyCancelled:(kind==='preview'?previewStates:copyStates).includes(value)?t[value as 'checking'|'ready']:`${t.unknownState}: ${value}`;
   const completion=(value:DataCreation['io_completion'])=>value==='worker_joined'?t.ioJoined:value==='not_scheduled'?t.ioNotScheduled:value==='interrupted_no_join_receipt'?t.ioInterrupted:t.ioUnrecorded;
-  const snapshot=(value:DatasetSnapshot)=><><dl><dt>{t.count}</dt><dd>{value.files.length}</dd><dt>{t.bytes}</dt><dd>{value.total_bytes}</dd><dt>{t.dataset}</dt><dd><code>{value.dataset_revision}</code></dd></dl><ul>{value.files.map(file=><li key={file.requirement.artifact_id}><span>{file.requirement.relative_path}</span> · {file.bytes} bytes<br/><code>{file.sha256}</code></li>)}</ul></>;
-  return <div aria-busy={busy||loading}>{!live&&<p>{t.unavailable}</p>}<button type="button" disabled={!connected||busy||loading} onClick={()=>void refresh()}>{t.refresh}</button>{error&&<p className="error" role={expanded?'alert':undefined}>{error}</p>}{pending&&<p role={expanded?'status':undefined}>{pending.uncertain?t.pending:pending.receipt?t.receiptPending:t.waiting}</p>}{pending?.uncertain&&<button type="button" disabled={!canRecover} onClick={()=>pending&&void perform(pending)}>{t.recover}</button>}{paused&&<p>{t.pollPaused}</p>}
+  const snapshot=(value:DatasetSnapshot)=><><dl><dt>{t.count}</dt><dd>{value.files.length}</dd><dt>{t.bytes}</dt><dd>{value.total_bytes}</dd><dt>{t.dataset}</dt><dd><Code>{value.dataset_revision}</Code></dd></dl><ul>{value.files.map(file=><li key={file.requirement.artifact_id}><span>{file.requirement.relative_path}</span> · {file.bytes} bytes<br/><Code>{file.sha256}</Code></li>)}</ul></>;
+  return <div aria-busy={busy||loading}>{!live&&<p>{t.unavailable}</p>}<Button type="button" disabled={!connected||busy||loading} onClick={()=>void refresh()}>{t.refresh}</Button>{error&&<p className="error" role={expanded?'alert':undefined}>{error}</p>}{pending&&<p role={expanded?'status':undefined}>{pending.uncertain?t.pending:pending.receipt?t.receiptPending:t.waiting}</p>}{pending?.uncertain&&<Button type="button" disabled={!canRecover} onClick={()=>pending&&void perform(pending)}>{t.recover}</Button>}{paused&&<p>{t.pollPaused}</p>}
     {!loading && !previews.length && !copies.length && <p>{t.empty}</p>}
     {!!copies.length && <section aria-label={t.copies}>
-      <h4>{t.copies}</h4>
-      {copies.map(record => <details key={record.id} data-record-id={record.id}>
-        <summary>{dataCopyCancellationUnconfirmed(record) ? t.copyCancellationUnconfirmed : state(record.state, 'copy')} · {record.observation ? copy.copied(record.observation.copied_files) : copy.fileCount(record.snapshot.files.length)} · <code>{fileNames(record.snapshot.contract.files)}</code></summary>
-        <ul>{record.snapshot.files.map(file => <li key={file.requirement.artifact_id}><code>{file.requirement.relative_path}</code></li>)}</ul>
+      <Title order={4}>{t.copies}</Title>
+      {copies.map(record => <Disclosure key={record.id} data-record-id={record.id}>
+        <DisclosureLabel>{dataCopyCancellationUnconfirmed(record) ? t.copyCancellationUnconfirmed : state(record.state, 'copy')} · {record.observation ? copy.copied(record.observation.copied_files) : copy.fileCount(record.snapshot.files.length)} · <Code>{fileNames(record.snapshot.contract.files)}</Code></DisclosureLabel>
+        <ul>{record.snapshot.files.map(file => <li key={file.requirement.artifact_id}><Code>{file.requirement.relative_path}</Code></li>)}</ul>
         {record.state === 'cancelled' && <p>{t.copyCancelledHint}</p>}
         {dataCopyCancellationUnconfirmed(record) && <p>{t.copyCancellationUnconfirmedHint}</p>}
         {record.cancel_requested && record.state !== 'cancelled' && <p>{record.state === 'ready' ? t.readyAfterCancel : t.cancelHint}</p>}
         {['failed', 'outcome_unknown'].includes(record.state) && <p>{t.retained}</p>}
         {record.observation && <p>{t.copied}: {record.observation.copied_files}</p>}
         {record.error && <p className="error">{record.error.message}</p>}
-        {copyActive(record) && <button type="button" disabled={disabled || !!pending}
-          onClick={() => void perform(operation('cancel_copy', record.id, record.revision, undefined, record.project_revision))}>{t.cancelCopy}</button>}
-        <details><summary>{copy.evidence}</summary><dl>
-          <dt>{t.workspace}</dt><dd><code>{record.workspace_id}</code></dd>
-          <dt>{t.destination}</dt><dd><code>{record.destination}</code></dd>
-          <dt>{t.dataset}</dt><dd><code>{record.dataset_revision}</code></dd>
+        {copyActive(record) && <Button type="button" disabled={disabled || !!pending}
+          onClick={() => void perform(operation('cancel_copy', record.id, record.revision, undefined, record.project_revision))}>{t.cancelCopy}</Button>}
+        <Disclosure><DisclosureLabel>{copy.evidence}</DisclosureLabel><dl>
+          <dt>{t.workspace}</dt><dd><Code>{record.workspace_id}</Code></dd>
+          <dt>{t.destination}</dt><dd><Code>{record.destination}</Code></dd>
+          <dt>{t.dataset}</dt><dd><Code>{record.dataset_revision}</Code></dd>
           <dt>{t.revision}</dt><dd>{record.revision}</dd>
           <dt>{t.ioCompletion}</dt><dd>{completion(record.io_completion)}</dd>
-          {record.contract && <><dt>{t.digest}</dt><dd><code>{record.contract.contract_digest}</code></dd></>}
-        </dl><pre>{JSON.stringify(record, null, 2)}</pre></details>
-      </details>)}
+          {record.contract && <><dt>{t.digest}</dt><dd><Code>{record.contract.contract_digest}</Code></dd></>}
+        </dl><pre>{JSON.stringify(record, null, 2)}</pre></Disclosure>
+      </Disclosure>)}
     </section>}
     {!!previews.length && <section aria-label={t.previews}>
-      <h4>{t.previews}</h4>
-      {previews.map(record => <details key={record.id} data-record-id={record.id}>
-        <summary>{state(record.state, 'preview')} · {copy.fileCount(record.selection.files.length)} · <code>{fileNames(record.selection.files)}</code></summary>
-        <ul>{record.selection.files.map(file => <li key={file.artifact_id}><code>{file.relative_path}</code></li>)}</ul>
+      <Title order={4}>{t.previews}</Title>
+      {previews.map(record => <Disclosure key={record.id} data-record-id={record.id}>
+        <DisclosureLabel>{state(record.state, 'preview')} · {copy.fileCount(record.selection.files.length)} · <Code>{fileNames(record.selection.files)}</Code></DisclosureLabel>
+        <ul>{record.selection.files.map(file => <li key={file.artifact_id}><Code>{file.relative_path}</Code></li>)}</ul>
         {record.error && <p className="error">{record.error.message}</p>}
         {record.state === 'verified' && <p>{t.previewOnly}</p>}
-        <button type="button" disabled={disabled || !!pending || !live || unresolved || record.state !== 'verified' || record.project_revision !== project.revision || record.snapshot?.contract.source.canonical_root !== project.identity.canonical_root || copies.some(copy => copy.preview_id === record.id)}
-          onClick={() => void perform(operation('approve', record.id, record.revision, undefined, record.project_revision))}>{t.approve}</button>
-        {previewActive(record) && <button type="button" disabled={disabled || !!pending} onClick={() => void perform(operation('cancel_preview', record.id, record.revision, undefined, record.project_revision))}>{t.cancelPreview}</button>}
+        <Button type="button" disabled={disabled || !!pending || !live || unresolved || record.state !== 'verified' || record.project_revision !== project.revision || record.snapshot?.contract.source.canonical_root !== project.identity.canonical_root || copies.some(copy => copy.preview_id === record.id)}
+          onClick={() => void perform(operation('approve', record.id, record.revision, undefined, record.project_revision))}>{t.approve}</Button>
+        {previewActive(record) && <Button type="button" disabled={disabled || !!pending} onClick={() => void perform(operation('cancel_preview', record.id, record.revision, undefined, record.project_revision))}>{t.cancelPreview}</Button>}
         {record.state === 'outcome_unknown' && <p>{t.retained}</p>}
-        <details><summary>{copy.evidence}</summary><p>{t.revision}: {record.revision}</p>{record.snapshot && snapshot(record.snapshot)}<pre>{JSON.stringify(record, null, 2)}</pre></details>
-      </details>)}
+        <Disclosure><DisclosureLabel>{copy.evidence}</DisclosureLabel><p>{t.revision}: {record.revision}</p>{record.snapshot && snapshot(record.snapshot)}<pre>{JSON.stringify(record, null, 2)}</pre></Disclosure>
+      </Disclosure>)}
     </section>}
-    <details className="secondary-section"><summary>{copy.choose}</summary>
-      <form onSubmit={start}>
-        <fieldset disabled={disabled || !!pending || !live || unresolved}>
-          <label>{t.files}<textarea rows={3} value={form.files} maxLength={12288} onChange={event => setForm(previous => ({ ...previous, files: event.target.value }))} /></label>
-          <details><summary>{copy.limits}</summary>{(['maxFileBytes', 'maxTotalBytes', 'maxFiles'] as const).map(key => <label key={key}>{t[key]}<input inputMode="numeric" value={form[key]} onChange={event => setForm(previous => ({ ...previous, [key]: event.target.value }))} /></label>)}</details>
-        </fieldset>
-        <button type="submit" className="primary" disabled={disabled || !!pending || !live || unresolved || !form.files.trim()}>{t.start}</button>
-      </form>
-    </details>
-    <details><summary>{t.boundaryTitle}</summary><p>{t.boundaries}</p><p>{t.cancelHint}</p></details>
+    <Disclosure className="secondary-section"><DisclosureLabel>{copy.choose}</DisclosureLabel>
+      <Form onSubmit={start}>
+        <Fieldset disabled={disabled || !!pending || !live || unresolved}>
+          <label>{t.files}<Textarea rows={3} value={form.files} maxLength={12288} onChange={event => setForm(previous => ({ ...previous, files: event.target.value }))} /></label>
+          <Disclosure><DisclosureLabel>{copy.limits}</DisclosureLabel>{(['maxFileBytes', 'maxTotalBytes', 'maxFiles'] as const).map(key => <label key={key}>{t[key]}<Input inputMode="numeric" value={form[key]} onChange={event => setForm(previous => ({ ...previous, [key]: event.target.value }))} /></label>)}</Disclosure>
+        </Fieldset>
+        <Button type="submit" className="primary" disabled={disabled || !!pending || !live || unresolved || !form.files.trim()}>{t.start}</Button>
+      </Form>
+    </Disclosure>
+    <Disclosure><DisclosureLabel>{t.boundaryTitle}</DisclosureLabel><p>{t.boundaries}</p><p>{t.cancelHint}</p></Disclosure>
   </div>;
 }

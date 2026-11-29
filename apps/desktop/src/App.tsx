@@ -1,21 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppShell, Tabs } from '@mantine/core';
+import { Button, Code, Disclosure, DisclosureLabel, Form, Input, Select, SelectOption, Textarea, Title } from './ui';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, DaemonError, acknowledgeTaskMessage, resolveTaskMessage, taskAllowsExecution, type JournalEvent, type Task, type Project, type TaskMessageReceipt, type PendingTaskMessage } from './api';
 import { initialLanguage, messages, type Language } from './i18n';
 import { canvasMessages } from './canvas-i18n';
 import { Projects } from './Projects';
 import { TaskCodeWorkspace } from './TaskCodeWorkspace';
 import { TaskExperienceProposal } from './TaskExperienceProposal';
-import { Connections } from './Connections';
-import { ManagedSkills } from './ManagedSkills';
-import { ManagedMcps } from './ManagedMcps';
-import { BackgroundService } from './BackgroundService';
-import {RecoveryCenter,RecoveryBanner,useRecoveryCenter} from './RecoveryCenter';
+import {RecoveryBanner,useRecoveryCenter} from './RecoveryCenter';
 import { ManagedSessions, sessionEventText } from './ManagedSessions';
 import { sessionApi, type ManagedSession, type NamedConnection } from './session-api';
 import { sessionMessages } from './session-i18n';
-import { ContextDialog } from './ContextDialog';
-import { BackgroundServiceSettings } from './BackgroundServiceSettings';
-import { Hosts, useHostRegistrationSession } from './Hosts';
+import { useInlineNavigation, type InlinePage } from './useInlineNavigation';
+import { useHostRegistrationSession } from './Hosts';
+import { CapabilitiesPage } from './CapabilitiesPage';
+import { SettingsPanel, type SettingsSection } from './SettingsPanel';
 import { ArtifactValidation } from './ArtifactValidation';
 import { DataContractValidation } from './DataContractValidation';
 import { CommandValidation } from './CommandValidation';
@@ -37,11 +36,10 @@ import { graphDetailsShape, graphSummaryMeetsFloor, graphSummaryShape } from './
 import { goalExecutionApi, goalRunShape } from './goal-execution-api';
 import { goalApi } from './goal-api';
 
-type View = 'work' | 'tasks' | 'capabilities' | 'history' | 'quick';
+type View = 'tasks' | 'capabilities' | 'history' | 'quick';
 type Filter = 'all' | 'active' | 'attention' | 'drafts' | 'done';
 type Tab = 'conversation' | 'artifacts' | 'details';
 type GoalRunTarget = { scopeId: string; runId: string; graph: boolean };
-type Dialog = 'projects' | 'execution' | 'search' | 'settings' | 'conversion' | 'standalone' | null;
 const activeStates = new Set(['queued', 'running', 'starting', 'ready']);
 const attentionStates = new Set(['outcome_unknown', 'unknown', 'cancel_requested', 'failed', 'awaiting_approval', 'awaiting_acceptance', 'blocked']);
 const finishedStates = new Set(['accepted', 'cancelled', 'failed', 'execution_succeeded', 'validation_passed']);
@@ -70,21 +68,10 @@ function recordedSessionState(session: ManagedSession, language: Language) {
 export function App() {
   const [language, setLanguage] = useState<Language>(initialLanguage);
   const t = messages[language], c = canvasMessages[language];
-  const [view, setView] = useState<View>('work');
-  const [navCollapsed, setNavCollapsed] = useState(false);
-  const [mobileNav, setMobileNav] = useState(false);
-  const [mobileLayout, setMobileLayout] = useState(() => window.matchMedia?.('(max-width:759px)').matches ?? false);
-  useEffect(() => {
-    const media = window.matchMedia?.('(max-width:759px)');
-    if (!media) return;
-    const change = () => { setMobileLayout(media.matches); setMobileNav(false); };
-    media.addEventListener('change', change);
-    return () => media.removeEventListener('change', change);
-  }, []);
-  const [dialog, setDialog] = useState<Dialog>(null);
-  const [capability, setCapability] = useState<'connections' | 'skills' | 'mcp'>('connections');
-  const [settingsSection, setSettingsSection] = useState<'general' | 'background' | 'recovery' | 'hosts'>('general');
-  const recovery=useRecoveryCenter(dialog==='settings');
+  const [view, setView] = useState<View>('tasks');
+  const { active: page, visits: pageVisits, open: openPage, back: backPage, backToBase, clear: clearPages, scrollRef } = useInlineNavigation();
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
+  const recovery=useRecoveryCenter(page === 'settings');
   const hostRegistration = useHostRegistrationSession();
   const [taskIntent,setTaskIntent] = useState<{taskId:string;projectId:string|undefined;action:TaskAction;key:string;goalRun?:GoalRunTarget}|null>(null);
   const [detailsTaskId,setDetailsTaskId]=useState<string>();
@@ -143,7 +130,26 @@ export function App() {
   const reconnectFailures = useRef(0);
   const composer = useRef<HTMLTextAreaElement>(null);
   const sessionDetails = useRef<HTMLDetailsElement>(null);
+  const taskTitle = useRef<HTMLHeadingElement>(null);
+  const [taskOpenRequest, setTaskOpenRequest] = useState(0);
+  const returningTask = useRef<string | undefined>(undefined);
   const selected = tasks.find(task => task.id === selectedId);
+  const visibleTaskId = selected?.id;
+  const closeTask = useCallback(() => {
+    returningTask.current = selectedId;
+    setSelectedId(undefined);
+  }, [selectedId]);
+  useLayoutEffect(() => {
+    if (visibleTaskId) {
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      taskTitle.current?.focus({ preventScroll: true });
+    } else if (returningTask.current) {
+      const cards = scrollRef.current?.querySelectorAll<HTMLButtonElement>('.task-card');
+      const card = Array.from(cards ?? []).find(item => item.dataset.taskId === returningTask.current);
+      returningTask.current = undefined;
+      card?.focus();
+    }
+  }, [visibleTaskId, taskOpenRequest, scrollRef]);
   useEffect(()=>{setTaskIntent(null);setDetailsTaskId(undefined);setConfirmDiscard(undefined);},[selectedId]);
   const selectedSessions = sessions.filter(session => session.task_id === selectedId);
   const readySessions=selectedSessions.filter(session=>session.state==='ready'&&session.project_id===selected?.project_id);
@@ -211,10 +217,6 @@ export function App() {
   const taskPhase = selected && (observedState(selected) === 'outcome_unknown' ? 'outcome_unknown' : runBrief?.state ?? selected.state);
   const needsRecovery = taskPhase === 'outcome_unknown' || uncertainTaskSend;
   const canCompose = !!readySession && !needsRecovery && (taskPhase === 'draft' || taskPhase === 'running');
-  function openSettings(section: typeof settingsSection = 'general') {
-    setSettingsSection(section);
-    setDialog('settings');
-  }
   const refresh = useCallback(async (silent = false) => {
     const request = ++refreshSequence.current;
     const eventRequest = ++eventReadSequence.current;
@@ -341,32 +343,33 @@ export function App() {
   useEffect(() => { void refresh(); }, [refresh]);
   const pollWhileConnected = !!selectedId || tasks.some(task => activeStates.has(task.state) || task.state === 'cancel_requested');
   useEffect(() => {
-    if (refreshing || busy || loadingTaskPage || status === 'connecting') return;
-    if (status === 'connected' && dialog) return;
+    if (refreshing || busy || sendBusy || loadingTaskPage || status === 'connecting') return;
+    if (status === 'connected' && page) return;
     const delay = status === 'disconnected'
       ? 1500 * 2 ** Math.min(Math.max(0, reconnectFailures.current - 1), 3)
       : pollWhileConnected ? 1500 : 5000;
     const timer = setTimeout(() => void refresh(true), delay);
     return () => clearTimeout(timer);
-  }, [pollWhileConnected, status, busy, dialog, refreshing, loadingTaskPage, refresh]);
+  }, [pollWhileConnected, status, busy, sendBusy, page, refreshing, loadingTaskPage, refresh]);
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
     try { localStorage.setItem('agentbaton.language', language); } catch { /* UI storage failure never changes execution authority. */ }
   }, [language]);
   const newTask = useCallback(() => {
-    setView('work'); setSelectedId(undefined); setGoal(''); setTab('conversation'); setMobileNav(false); setDialog(null); createKey.current = null;
+    setView('tasks'); setSelectedId(undefined); setGoal(''); setTab('conversation'); clearPages(); createKey.current = null;
     setTimeout(() => composer.current?.focus(), 0);
-  }, []);
+  }, [clearPages]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (dialog || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setQuery(''); setDialog('search'); }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); newTask(); }
-      if (event.key === 'Escape' && selectedId && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) setSelectedId(undefined);
+      if (event.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setQuery(''); openPage('search'); return; }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); newTask(); return; }
+      if (event.key === 'Escape' && page) { event.preventDefault(); backPage(); return; }
+      if (event.key === 'Escape' && selectedId && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) closeTask();
     }
     document.addEventListener('keydown', shortcut);
     return () => document.removeEventListener('keydown', shortcut);
-  }, [dialog, selectedId, newTask]);
+  }, [page, selectedId, newTask, openPage, backPage, closeTask]);
   function showError(e: unknown) {
     setError((e instanceof Error ? e.message : String(e)) + (e instanceof DaemonError && e.sideEffectState === 'unknown' ? ` ${t.sideEffectUnknown}` : ''));
   }
@@ -379,7 +382,7 @@ export function App() {
       const targetProject = projectOverride ?? projectId;
       const task = targetProject ? await api.create(text, createKey.current, targetProject) : await api.create(text, createKey.current);
       createKey.current = null; setGoal(''); if (summary !== undefined) { setQuickSummary(''); setQuickSummaryProject(undefined); }
-      setSelectedId(task.id); setView('tasks'); setTab('conversation'); setDialog(null);
+      setSelectedId(task.id); setView('tasks'); setTab('conversation'); clearPages();
       await refresh();
     } catch (e) { showError(e); }
     finally { setBusy(false); }
@@ -414,11 +417,11 @@ export function App() {
   async function sendTaskMessage(event:React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();if(selected)await sendTaskText(selected,goal,true);
   }
-  function navigateTask(task:Task,action:TaskAction) {
+  function navigateTask(task:Task,action:TaskAction,opener:HTMLButtonElement) {
     if(busy||selected?.id!==task.id||selected.project_id!==task.project_id)return;
     setTaskIntent({taskId:task.id,projectId:task.project_id,action,key:crypto.randomUUID(),goalRun:action==='review'?runBrief?.target:undefined});
-    if(action==='workspace')setDialog('execution');
-    else {setDetailsTaskId(task.id);setTab('details');setDialog(null);}
+    if(action==='workspace')openPage('execution', opener);
+    else {setDetailsTaskId(task.id);setTab('details');clearPages();}
   }
   async function cancelTask(task: Task) {
     if(!['draft','running','outcome_unknown'].includes(task.state))return;
@@ -491,7 +494,8 @@ export function App() {
   }
   function openTask(id: string) {
     eventRequestCursor.current = undefined;
-    setSelectedId(id); setGoal(''); setTab('conversation'); setView('tasks'); setDialog(null); setMobileNav(false); createKey.current = null;
+    setSelectedId(id); setTaskOpenRequest(request => request + 1);
+    setGoal(''); setTab('conversation'); setView('tasks'); clearPages(); createKey.current = null;
     if (latestTaskIds.current.has(id) || status !== 'connected') return;
     const seen = snapshotSequence.current;
     void api.taskGet(id).then(task => {
@@ -503,8 +507,15 @@ export function App() {
       });
     }).catch(showError);
   }
-  function viewNotificationEvent(eventId: string) { setFocusedEventId(eventId); setFocusedEventRequest(current => current + 1); setView('history'); setSelectedId(undefined); setDialog(null); setMobileNav(false); }
-  function navigate(next: View) { if (next !== 'history') eventRequestCursor.current = undefined; setView(next); setSelectedId(undefined); setMobileNav(false); setGoal(''); createKey.current = null; }
+  function viewNotificationEvent(eventId: string) { setFocusedEventId(eventId); setFocusedEventRequest(current => current + 1); setView('history'); setSelectedId(undefined); clearPages(); }
+  function navigate(next: View) {
+    if (page && next === view) {
+      backToBase();
+      return;
+    }
+    if (next !== 'history') eventRequestCursor.current = undefined;
+    setView(next); clearPages(); setSelectedId(undefined); setGoal(''); createKey.current = null;
+  }
   const filtered = tasks.filter(task => {
     const state = observedState(task);
     return (!projectId || task.project_id === projectId) && (filter === 'all'
@@ -564,19 +575,47 @@ export function App() {
       showError(failure);
     }
   }
-  const showingCanvas = view === 'work' || view === 'tasks';
-  const nav: [Exclude<View, 'quick'>, IconName, string][] = [['work', 'grid', c.space], ['tasks', 'task', t.tasks], ['capabilities', 'capabilities', t.capabilities], ['history', 'history', t.history]];
+  const showingCanvas = view === 'tasks';
+  const nav: [Exclude<View, 'quick'>, IconName, string][] = [['tasks', 'grid', t.tasks], ['capabilities', 'capabilities', t.capabilities], ['history', 'history', t.history]];
   const projectName = (id: string | undefined) => (id ? projectById.get(id)?.name : undefined) ?? t.localDrafts;
   const intentTask=taskIntent&&selectedId===taskIntent.taskId?tasks.find(task=>task.id===taskIntent.taskId&&task.project_id===taskIntent.projectId):undefined;
-  const dialogTitle = dialog === 'standalone' ? standaloneConversationMessages[language].title : dialog === 'projects' ? c.projectSettings : dialog === 'execution' ? c.execution : dialog === 'search' ? c.searchTasks : dialog === 'conversion' ? c.convertTitle : c.settings;
+  const pageTitles: Record<InlinePage, string> = {
+    standalone: standaloneConversationMessages[language].title, projects: c.projectSettings,
+    execution: c.execution, search: c.searchTasks, conversion: c.convertTitle, settings: c.settings,
+  };
   const matches = query.trim() ? tasks.filter(task => task.goal.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : tasks;
-  const eventPager = <>{eventGapObserved && <p role="status">{language === 'zh' ? '事件历史有缺口。刷新可重新读取最近一页。' : 'Event history has a gap. Refresh to reload the recent page.'}</p>}{windowReplacement && <p role="status">{windowReplacement === 'bytes' ? t.windowBudget : t.windowLimit}</p>}{byteLimitedPage && <p role="status">{t.bytePageLimit}</p>}{eventPageMore && <div className="event-page-controls"><p className="hint">{t.eventPageMore}</p><button onClick={() => void loadNextEvents()} disabled={busy || status !== 'connected'}>{t.nextEvents}</button></div>}</>;
-  return <div className={`shell${navCollapsed ? ' nav-collapsed' : ''}${mobileNav ? ' mobile-nav-open' : ''}`}>
-    <header className="appbar"><div className="brand"><svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 19 11 4h5L8 19Zm9 1 7-13h4l-7 13Z" /></svg><span>AgentBaton</span></div><button className="icon-button nav-toggle" aria-label={c.toggleNav} aria-expanded={mobileLayout ? mobileNav : !navCollapsed} onClick={() => { if (mobileLayout) setMobileNav(value => !value); else setNavCollapsed(value => !value); }}><Icon name="panel" /></button><div className="location" /><span className={`connection task-notifications-connection ${status}`} role="status"><span className="status-dot" />{status === 'disconnected' ? c.offline : t[status]}</span><TaskNotifications tasks={taskSnapshotLimited ? tasks.filter(task => latestTaskIds.current.has(task.id)) : tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: taskSnapshotLimited || eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} />{status !== 'disconnected' && <button className="icon-button" aria-label={t.refresh} disabled={busy} onClick={() => void refresh()}><Icon name="refresh" /></button>}</header>
-    {mobileNav && <button className="mobile-nav-dismiss" aria-label={c.close} onClick={() => setMobileNav(false)} />}
-    <aside className="sidebar"><div className="sidebar-top"><button className="new-button" aria-label={c.newTask} title={`${c.newTask} (⌘N)`} onClick={newTask}><Icon name="plus" /><span>{c.newTask}</span></button><button className="nav-item" aria-label={c.search} title={`${c.search} (⌘K)`} onClick={() => { setQuery(''); setDialog('search'); }}><Icon name="search" /><span>{c.search}</span></button></div><nav aria-label={language === 'zh' ? '主导航' : 'Main navigation'}>{nav.map(([item, icon, label]) => <button className="nav-item" key={item} aria-current={view === item ? 'page' : undefined} onClick={() => navigate(item)} title={label}><Icon name={icon} /><span>{label}</span></button>)}</nav><div className="sidebar-projects"><div className="sidebar-label">{t.projects}</div><button className="nav-item" onClick={() => setDialog('projects')} title={c.projectSettings}><Icon name="plus" /><span>{c.projectSettings}</span></button>{projects.filter(project => !project.archived).map(project => <button className="nav-item" key={project.id} aria-pressed={projectId === project.id} onClick={() => { setProjectId(current => current === project.id ? '' : project.id); navigate('work'); }} title={project.name}><Icon name="folder" /><span>{project.name}</span></button>)}</div><div className="sidebar-bottom"><button className="nav-item" aria-current={view === 'quick' ? 'page' : undefined} onClick={() => navigate('quick')} title={c.quick}><Icon name="chat" /><span>{c.quick}</span></button><button className="nav-item" onClick={() => openSettings()} title={c.settings}><Icon name="settings" /><span>{c.settings}</span></button></div></aside>
-    <main className="main"><div className={`page-scroll${showingCanvas ? ' has-composer' : ''}`}><div className="canvas">
-      <RecoveryBanner language={language} controller={recovery} onOpen={() => openSettings('recovery')} />
+  const eventPager = <>{eventGapObserved && <p role="status">{language === 'zh' ? '事件历史有缺口。刷新可重新读取最近一页。' : 'Event history has a gap. Refresh to reload the recent page.'}</p>}{windowReplacement && <p role="status">{windowReplacement === 'bytes' ? t.windowBudget : t.windowLimit}</p>}{byteLimitedPage && <p role="status">{t.bytePageLimit}</p>}{eventPageMore && <div className="event-page-controls"><p className="hint">{t.eventPageMore}</p><Button onClick={() => void loadNextEvents()} disabled={busy || status !== 'connected'}>{t.nextEvents}</Button></div>}</>;
+  return <AppShell className="shell" navbar={{ width: { base: 50, xs: 76 }, breakpoint: 0 }} padding={0}>
+    <AppShell.Navbar component="aside" className="sidebar">
+      <div className="sidebar-top">
+        <Button className="new-button" aria-label={c.newTask} title={c.newTask} aria-keyshortcuts="Meta+N Control+N" onClick={newTask}><Icon name="plus" /></Button>
+        <Button className="nav-item" aria-label={c.search} title={c.search} aria-keyshortcuts="Meta+K Control+K" aria-current={page === 'search' ? 'page' : undefined} onClick={event => { setQuery(''); openPage('search', event.currentTarget); }}><Icon name="search" /></Button>
+      </div>
+      <nav aria-label={language === 'zh' ? '主导航' : 'Main navigation'}>
+        {nav.map(([item, icon, label]) => <Button className="nav-item" key={item} aria-label={label} aria-current={!page && view === item ? 'page' : undefined} onClick={() => navigate(item)} title={label}><Icon name={icon} /></Button>)}
+        <Button className="nav-item" aria-label={c.quick} title={c.quick} aria-current={view === 'quick' && !page ? 'page' : undefined} onClick={() => navigate('quick')}><Icon name="chat" /></Button>
+      </nav>
+      <div className="sidebar-bottom">
+        <TaskNotifications tasks={taskSnapshotLimited ? tasks.filter(task => latestTaskIds.current.has(task.id)) : tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: taskSnapshotLimited || eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} />
+        <div className="sidebar-refresh">
+          <Button type="button" className="nav-item" aria-label={t.refresh} aria-describedby="connection-status"
+            title={t.refresh + ' · ' + t[status]} disabled={busy} onClick={() => void refresh()}><Icon name="refresh" /></Button>
+          <span role="status" id="connection-status" className={'connection ' + status}>
+            <span className="status-dot" aria-hidden="true" /><span className="sr-only">{status === 'disconnected' ? c.offline : t[status]}</span>
+          </span>
+        </div>
+        <Button className="nav-item" aria-label={c.projectSettings} title={projectId ? c.projectSettings + ' · ' + projectName(projectId) : c.projectSettings} aria-current={page === 'projects' ? 'page' : undefined} onClick={event => openPage('projects', event.currentTarget, !selected)}><Icon name="folder" /></Button>
+        <Button className="nav-item" data-testid="settings-nav" aria-label={c.settings} title={c.settings} aria-current={page === 'settings' ? 'page' : undefined} onClick={event => { setSettingsSection('general'); openPage('settings', event.currentTarget, true); }}><Icon name="settings" /></Button>
+      </div>
+    </AppShell.Navbar>
+    <AppShell.Main className="main"><div ref={scrollRef} tabIndex={-1} className="page-scroll"><div className="canvas">
+      {status === 'disconnected' ? <section className="disconnected-panel">
+        <Button type="button" className="primary" onClick={() => void refresh()}>{t.reconnect}</Button>
+        {tasks.length > 0 && <span>{c.cachedTasks}</span>}
+        {error && <Disclosure><DisclosureLabel>{c.connectedHelp}</DisclosureLabel><Code block>{error}</Code></Disclosure>}
+      </section> : error && <Alert className="error" role="alert" color="red" title={t.error}>{error}</Alert>}
+      <div className="inline-base" hidden={page !== null}>
+      <RecoveryBanner language={language} controller={recovery} onOpen={opener => { setSettingsSection('recovery'); openPage('settings', opener); }} />
       {messageRecoveryUnavailable && <p role="status">{recoveryLabels.unavailable}</p>}
       {!selected && uncertainSessions.size > recoveredMessages.length && <p role="status">{recoveryLabels.pending}</p>}
       {pendingMessages.filter(pending => !selected || !sessions.some(session => session.id === pending.session_id)).map(pending => (
@@ -586,68 +625,71 @@ export function App() {
       ))}
       {!selected && recoveredMessages.map(receipt => (
         <p key={receipt.turn_id} role="status">
-          <button type="button" onClick={() => openTask(receipt.task_id)}>{recoveryLabels.received}</button>
+          <Button type="button" onClick={() => openTask(receipt.task_id)}>{recoveryLabels.received}</Button>
         </p>
       ))}
-      {status === 'disconnected' ? <section className="disconnected-panel">
-        <button type="button" className="primary" onClick={() => void refresh()}>{t.reconnect}</button>
-        {tasks.length > 0 && <span>{c.cachedTasks}</span>}
-        {error && <details><summary>{c.connectedHelp}</summary><pre>{error}</pre></details>}
-      </section> : error && <p className="error" role="alert">{error}</p>}
       {showingCanvas && !selected && <>
-        <div className="page-heading"><h1>{projectId ? projectName(projectId) : c.yourTasks}</h1></div>
+        <header className="page-heading"><Title order={1}>{projectId ? projectName(projectId) : t.tasks}</Title></header>
         {(tasks.length > 0 || status === 'connected') && <div className="filter-row" aria-label={c.filters}>
           {(['all', 'active', 'attention', 'drafts', 'done'] as const).map(item =>
-            <button key={item} aria-pressed={filter === item} onClick={() => setFilter(item)}>{c[item]}</button>)}
+            <Button key={item} aria-pressed={filter === item} onClick={() => setFilter(item)}>{c[item]}</Button>)}
         </div>}
         {filtered.length > 0 ? <div className="task-grid">{filtered.map(task => {
           const session = sessionByTask.get(task.id);
           const state = observedState(task);
           const agent = session ? connectionById.get(session.connection_id)?.name : undefined;
           const progress = session?.turn_state === 'completed' && state === 'running' ? [agent, c.replyRecorded].filter(Boolean).join(' · ') : undefined;
-          return <button className="task-card" data-testid="task-card" data-task-id={task.id} key={task.id} onClick={() => openTask(task.id)} aria-label={`${c.openTask}: ${task.goal}`}>
+          return <Button className="task-card" data-testid="task-card" data-task-id={task.id} key={task.id} onClick={() => openTask(task.id)} aria-label={`${c.openTask}: ${task.goal}`}>
             <div className="card-top"><span className={`task-state state-${state}`}><span className="status-dot" />{stateText(state)}</span></div>
-            <h2>{task.goal}</h2>
+            <Title order={2}>{task.goal}</Title>
             {progress && <p className="card-footer">{progress}</p>}
-          </button>;
+          </Button>;
         })}</div> : status === 'connected' && <p className="canvas-empty">
           {filter === 'all' ? projectId ? c.emptyProject : c.emptyTasks : c.noMatches}
-          {filter !== 'all' && <button type="button" className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</button>}
+          {filter !== 'all' && <Button type="button" className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</Button>}
         </p>}
         {tasks.some(task => !latestTaskIds.current.has(task.id)) && <p className="hint">{language === 'zh' ? '较早任务显示上次读取的状态。打开任务可立即刷新。' : 'Earlier tasks show their last read status. Open a task to refresh it.'}</p>}
-        {taskPageCursor && <button className="text-button" type="button" disabled={refreshing || loadingTaskPage || status !== 'connected'} onClick={() => void loadMoreTasks()}>{language === 'zh' ? '加载更早的任务' : 'Load earlier tasks'}</button>}
+        {taskPageCursor && <Button className="text-button" type="button" disabled={refreshing || loadingTaskPage || status !== 'connected'} onClick={() => void loadMoreTasks()}>{language === 'zh' ? '加载更早的任务' : 'Load earlier tasks'}</Button>}
       </>}
-      {showingCanvas && selected && <section className="task-thread" data-testid="task-thread" data-task-id={selected.id}><div className="thread-back"><button className="text-button" onClick={() => setSelectedId(undefined)}><Icon name="back" />{c.back}</button></div><div className="thread-heading"><h1>{selected.goal}</h1><span className={`task-state state-${taskPhase}`}><span className="status-dot" />{stateText(taskPhase!)}</span></div><div className="thread-tabs" role="tablist" aria-label={language === 'zh' ? '任务内容' : 'Task content'}>{(['conversation', 'artifacts', 'details'] as const).map(item => <button key={item} role="tab" aria-selected={tab === item} tabIndex={tab === item ? 0 : -1} id={`tab-${item}`} aria-controls={`panel-${item}`} onKeyDown={event => {
-        const order: Tab[] = ['conversation', 'artifacts', 'details'];
-        const index = order.indexOf(item);
-        const next = event.key === 'ArrowRight' ? order[(index + 1) % order.length] : event.key === 'ArrowLeft' ? order[(index + order.length - 1) % order.length] : event.key === 'Home' ? order[0] : event.key === 'End' ? order[order.length - 1] : null;
-        if (next) { event.preventDefault(); setTab(next); if(next==='details')setDetailsTaskId(selected.id); document.getElementById(`tab-${next}`)?.focus(); }
-      }} onClick={() => {setTab(item);if(item==='details')setDetailsTaskId(selected.id);}}>{c[item]}</button>)}</div><div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+      {showingCanvas && selected && <section className="task-thread" data-testid="task-thread" data-task-id={selected.id}><header className="page-heading">
+        <div className="page-title"><Button type="button" className="icon-button" aria-label={c.back} title={c.back} onClick={closeTask}><Icon name="back" /></Button><Title order={1} ref={taskTitle} tabIndex={-1}>{selected.goal}</Title></div>
+        <span className={`task-state state-${taskPhase}`}><span className="status-dot" />{stateText(taskPhase ?? selected.state)}</span>
+      </header>
+      <Tabs value={tab} keepMountedMode="display-none" onChange={value => {
+        if (value !== 'conversation' && value !== 'artifacts' && value !== 'details') return;
+        setTab(value);
+        if (value === 'details') setDetailsTaskId(selected.id);
+      }}>
+        <Tabs.List className="thread-tabs" aria-label={language === 'zh' ? '任务内容' : 'Task content'}>
+          {(['conversation', 'artifacts', 'details'] as const).map(item => <Tabs.Tab key={item} value={item}
+            id={'tab-' + item} aria-controls={'panel-' + item}>{c[item]}</Tabs.Tab>)}
+        </Tabs.List>
+        <Tabs.Panel value="conversation" id="panel-conversation" aria-labelledby="tab-conversation">
         {tab === 'conversation' && <>
-          {selected.state === 'draft' && !selectedSessions.length ? <button className="primary" disabled={busy || status !== 'connected'} onClick={() => navigateTask(selected, 'workspace')}>{c.configure}</button> : <>
+          {selected.state === 'draft' && !selectedSessions.length ? <Button className="primary" disabled={busy || status !== 'connected'} onClick={event => navigateTask(selected, 'workspace', event.currentTarget)}>{c.configure}</Button> : <>
             {taskPhase === 'awaiting_acceptance' || taskPhase === 'awaiting_approval' ? <div className="task-next">
               <div><p>{runBrief?.expired ? c.reviewExpired : c.reviewReason}</p>
                 {!!runBrief?.artifacts?.length && <ul className="task-artifacts-brief">{runBrief.artifacts.map(path => <li key={path}><code>{path}</code></li>)}</ul>}
-              </div><button className="primary" onClick={() => navigateTask(selected, 'review')}>{c.review}</button>
+              </div><Button className="primary" onClick={event => navigateTask(selected, 'review', event.currentTarget)}>{c.review}</Button>
             </div> : taskPhase === 'blocked' ? <div className="task-next">
-              <p>{runBrief?.blocker ?? c.blockedReason}</p><button onClick={() => navigateTask(selected, 'review')}>{c.viewEvidence}</button>
+              <p>{runBrief?.blocker ?? c.blockedReason}</p><Button onClick={event => navigateTask(selected, 'review', event.currentTarget)}>{c.viewEvidence}</Button>
             </div> : needsRecovery ? <div className="task-next">
               <p>{recoveredForTask.length ? recoveryLabels.review : recentSession?.last_error === 'daemon_restart_requires_reconciliation' ? c.taskRestartUnknown : c.taskSessionUnknown}</p>
-              <button type="button" onClick={() => {
+              <Button type="button" onClick={event => {
                 void refresh(true);
                 if (sessionDetails.current) {
                   sessionDetails.current.open = true;
                   sessionDetails.current.querySelector('summary')?.focus();
-                } else if (selected.project_id) navigateTask(selected, 'review');
-              }}>{c.reconcile}</button>
+                } else if (selected.project_id) navigateTask(selected, 'review', event.currentTarget);
+              }}>{c.reconcile}</Button>
             </div> : null}
             {pendingForTask.map(messageResolutionControls)}
             {selectedConnection && <p className="thread-agent">{selectedConnection.name}</p>}
             <div className="conversation" aria-busy={history.loading}>
-              {history.before !== null && <button className="text-button" type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadEarlier}>{c.olderMessages}</button>}
-              {history.detached && <button type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadLatest}>{c.latestMessages}</button>}
-              {history.moreRecent && <button type="button" disabled={status !== 'connected'} onClick={history.loadRecent}>{c.newerMessages}</button>}
-              {history.error && <div role="alert" className="task-next"><p>{c.historyError}</p><button type="button" disabled={status !== 'connected'} onClick={history.retry}>{t.refresh}</button></div>}
+              {history.before !== null && <Button className="text-button" type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadEarlier}>{c.olderMessages}</Button>}
+              {history.detached && <Button type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadLatest}>{c.latestMessages}</Button>}
+              {history.moreRecent && <Button type="button" disabled={status !== 'connected'} onClick={history.loadRecent}>{c.newerMessages}</Button>}
+              {history.error && <div role="alert" className="task-next"><p>{c.historyError}</p><Button type="button" disabled={status !== 'connected'} onClick={history.retry}>{t.refresh}</Button></div>}
               {history.loading && <p role="status">{c.loadingMessages}</p>}
               {history.replaced && <p role="status">{c.historyWindow}</p>}
               {history.ready && !transcript.length && !recoveredForTask.length && <p>{c.noMessages}</p>}
@@ -656,118 +698,116 @@ export function App() {
               {recoveredForTask.map(receipt => <article className="user-message" key={receipt.turn_id}>
                 {!displayedTurns.has(receipt.turn_id) && <p>{receipt.text}</p>}
                 <p role="status">{recoveryLabels.received}</p>
-                <button type="button" onClick={() => void markMessageSeen(receipt)}>{recoveryLabels.acknowledge}</button>
+                <Button type="button" onClick={() => void markMessageSeen(receipt)}>{recoveryLabels.acknowledge}</Button>
               </article>)}
             </div>
-            {!!selectedSessions.length && <details className="observable-events" ref={sessionDetails}><summary>{c.eventDetails}</summary>
+            {!!selectedSessions.length && <Disclosure className="observable-events" ref={sessionDetails}><DisclosureLabel>{c.eventDetails}</DisclosureLabel>
               {selectedSessions.map(session => <p key={session.id}>{recordedSessionState(session, language)} · <code>{session.id}</code>{session.last_error && <span> · {session.last_error}</span>}</p>)}
               {conversationEvents.filter(event => taskMessageText(event) !== sessionEventText(event)).map(event => event.kind === 'session.message_queued' && <pre key={event.event_id}>{sessionEventText(event)}</pre>)}
               <EventList events={taskEvents} empty={t.noEvents} language={language} taskName={() => selected.goal} />
-              <button className="text-button" onClick={() => navigate('history')}>{t.history}</button>
-            </details>}
-            {(selectedSessions.length > 0 || selected.state !== 'draft') && <details className="secondary-section">
-              <summary>{c.taskActions}</summary>
+              <Button className="text-button" onClick={() => navigate('history')}>{t.history}</Button>
+            </Disclosure>}
+            {(selectedSessions.length > 0 || selected.state !== 'draft') && <Disclosure className="secondary-section">
+              <DisclosureLabel>{c.taskActions}</DisclosureLabel>
               <TaskActions task={selected} language={language} busy={busy} sendBusy={sendBusy} connected={status==='connected'} canSend={canCompose} recipient={readySession ? `${selectedConnection?.name ?? readySession.connection_id} · ${readySession.id}` : undefined} multipleSessions={readySessions.length>1} uncertain={needsRecovery} onNavigate={navigateTask} onSend={task=>void sendTaskText(task,task.goal)} />
-            </details>}
+            </Disclosure>}
           </>}
         </>}
+        </Tabs.Panel>
+        <Tabs.Panel value="artifacts" id="panel-artifacts" aria-labelledby="tab-artifacts">
         {tab === 'artifacts' && <>
           <ArtifactValidation key={selected.id} task={selected} sessions={sessions} language={language} connected={status === 'connected'} />
-          <details className="secondary-section"><summary>{c.advancedValidation}</summary>
+          <Disclosure className="secondary-section"><DisclosureLabel>{c.advancedValidation}</DisclosureLabel>
             <DataContractValidation key={`data-${selected.id}`} task={selected} sessions={sessions} language={language} connected={status === 'connected'} />
             <CommandValidation key={`command-${selected.id}`} task={selected} sessions={sessions} language={language} connected={status === 'connected'} />
-          </details>
+          </Disclosure>
           {selected.state === 'accepted' && status === 'connected' && <TaskExperienceProposal task={selected} language={language} project={projectById.get(selected.project_id ?? '')} selectedProjectId={projectId} />}
         </>}
+        </Tabs.Panel>
+        <Tabs.Panel value="details" id="panel-details" aria-labelledby="tab-details">
         {(tab === 'details'||detailsTaskId===selected.id) && <div className="task-details" hidden={tab!=='details'}>
           <div className="task-facts"><span>{projectName(selected.project_id)}</span>{selectedConnection && <span>{selectedConnection.name}</span>}</div>
           {taskIntent?.action !== 'review' && <TaskCodeWorkspace key={`code-workspace-${selected.id}`} task={selected} language={language} connected={status === 'connected'} />}
           <GoalPlanning key={`goal-${selected.id}`} navigation={intentTask?.id===selected.id&&taskIntent?.action!=='workspace'?{target:taskIntent!.action==='review'?'execution':'plan',requestId:taskIntent!.key, goalRun:taskIntent!.goalRun}:undefined} task={selected} language={language} connected={status === 'connected'} />
           {taskIntent?.action === 'review' && <TaskCodeWorkspace key={`review-workspace-${selected.id}`} task={selected} language={language} connected={status === 'connected'} />}
           <TaskPlanSummary key={selected.id} task={selected} language={language} connected={status === 'connected'} />
-          {selected.project_id && <details className="secondary-section"><summary>{c.deliveryTools}</summary>
+          {selected.project_id && <Disclosure className="secondary-section"><DisclosureLabel>{c.deliveryTools}</DisclosureLabel>
             <TaskIntegration key={`integration-${selected.id}`} task={selected} language={language} connected={status === 'connected'} />
             <FactoryRuntime key={`factory-${selected.id}`} task={selected} language={language} connected={status === 'connected'} />
-          </details>}
-          {['draft','running','outcome_unknown'].includes(selected.state) && <button disabled={busy || status !== 'connected'} title={t.cancelHelp} onClick={() => void cancelTask(selected)}>{t.cancel}</button>}
-          <details className="secondary-section"><summary>{c.advancedDetails}</summary>
+          </Disclosure>}
+          {['draft','running','outcome_unknown'].includes(selected.state) && <Button disabled={busy || status !== 'connected'} title={t.cancelHelp} onClick={() => void cancelTask(selected)}>{t.cancel}</Button>}
+          <Disclosure className="secondary-section"><DisclosureLabel>{c.advancedDetails}</DisclosureLabel>
             <dl><dt>{t.taskId}</dt><dd><code>{selected.id}</code></dd><dt>{t.revision}</dt><dd>{selected.revision}</dd><dt>{c.sessionState}</dt><dd><code>{selected.state}</code></dd><dt>{t.updated}</dt><dd>{selected.updated_at}</dd></dl>
-          </details>
+          </Disclosure>
         </div>}
-      </div></section>}
-      {view === 'capabilities' && <>
-        <div className="page-heading"><h1>{t.capabilities}</h1></div>
-        <div className="filter-row" aria-label={t.capabilities}>
-          {(['connections','skills','mcp'] as const).map(section => <button key={section} aria-pressed={capability === section} onClick={() => setCapability(section)}>{c.sections[section]}</button>)}
-        </div>
-        {capability === 'connections' && <Connections language={language} connected={status === 'connected'} compact />}
-        {capability === 'skills' && <ManagedSkills language={language} connected={status === 'connected'} />}
-        {capability === 'mcp' && <ManagedMcps language={language} connected={status === 'connected'} />}
-      </>}
+        </Tabs.Panel>
+      </Tabs></section>}
+      {view === 'capabilities' && <CapabilitiesPage language={language} connected={status === 'connected'}
+        projects={projects} projectId={projectId} sessions={sessions} sessionsFresh={sessionsFresh} refreshScope={() => void refresh(true)} />}
       {view === 'history' && <>
-        <div className="page-heading"><h1>{t.history}</h1></div>
+        <div className="page-heading"><Title order={1}>{t.history}</Title></div>
         <EventList events={events} language={language} filterable empty={t.noEvents} focusedEventId={focusedEventId} focusRequest={focusedEventRequest}
           taskName={id => tasks.find(task => task.id === id || sessions.some(session => session.id === id && session.task_id === task.id))?.goal} />
         {eventPager}
-        {earliestCursor > 0 && <button onClick={() => void loadEarlier()} disabled={busy || status !== 'connected'}>{t.earlier}</button>}
+        {earliestCursor > 0 && <Button onClick={() => void loadEarlier()} disabled={busy || status !== 'connected'}>{t.earlier}</Button>}
       </>}
-      {view === 'quick' && <><button type="button" disabled={busy} onClick={()=>setDialog('standalone')}>{standaloneConversationMessages[language].entry}</button><QuickConversation language={language} connected={status === 'connected'} busy={busy||sendBusy||messageRecoveryUnavailable} tasks={tasks} sessions={sessions} connections={connections} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} onBusy={changeSendBusy} refresh={()=>refresh(true)} summary={quickSummary} summaryProject={quickSummaryProject} onSummary={(text,sourceProject)=>{setQuickSummary(text);if(sourceProject!==undefined)setQuickSummaryProject(sourceProject);}} onConvert={(summary,sourceProject)=>{ const targetProject=sourceProject === undefined ? projectId : sourceProject === 'local' ? '' : sourceProject; setConversionProject(targetProject); setConversionSource(sourceProject); setConversionSummary(summary); createKey.current=null; setDialog('conversion'); }} /></>}
+      {view === 'quick' && <><header className="page-heading"><Title order={1}>{c.quick}</Title><Button type="button" disabled={busy} onClick={event => openPage('standalone', event.currentTarget)}>{standaloneConversationMessages[language].entry}</Button></header><QuickConversation language={language} connected={status === 'connected'} busy={busy||sendBusy||messageRecoveryUnavailable} tasks={tasks} sessions={sessions} connections={connections} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} onBusy={changeSendBusy} refresh={()=>refresh(true)} summary={quickSummary} summaryProject={quickSummaryProject} onSummary={(text,sourceProject)=>{setQuickSummary(text);if(sourceProject!==undefined)setQuickSummaryProject(sourceProject);}} onConvert={(summary,sourceProject,opener)=>{ const targetProject=sourceProject === undefined ? projectId : sourceProject === 'local' ? '' : sourceProject; setConversionProject(targetProject); setConversionSource(sourceProject); setConversionSummary(summary); createKey.current=null; openPage('conversion', opener); }} /></>}
+      </div>
+      {pageVisits.map(visit => <section key={visit.page} className="inline-page" data-page={visit.page} hidden={page !== visit.page}
+        aria-labelledby={`inline-title-${visit.page}`}>
+        <header className="page-heading">
+          <div className="page-title">
+            {visit.showBack && <Button type="button" className="icon-button" aria-label={c.backPage} title={c.backPage} onClick={backPage}><Icon name="back" /></Button>}
+            <Title order={1} id={`inline-title-${visit.page}`} tabIndex={-1}>{pageTitles[visit.page]}</Title>
+          </div>
+          {visit.page === 'projects' && projectId && <Button type="button" onClick={() => { setProjectId(''); createKey.current = null; }}>{c.allProjects}</Button>}
+        </header>
+        <div className="inline-page-content">
+          {visit.page === 'projects' && <Projects projects={projects} selectedId={projectId} onSelect={id => { setProjectId(id); createKey.current = null; }} refresh={refresh} connected={status === 'connected'} language={language} />}
+          {visit.page === 'standalone' && <StandaloneConversations language={language} embedded connected={status==='connected'} onBusy={setBusy} onConvert={(summary,sourceProject,opener)=>{setConversionProject(sourceProject==='local'?'':sourceProject);setConversionSource(sourceProject);setConversionSummary(summary);createKey.current=null;openPage('conversion', opener);}} />}
+          {visit.page === 'execution' && (taskIntent?.action==='workspace'&&!intentTask?<p>{taskActionsMessages[language].missing}</p>:<ManagedSessions embedded fixedTaskContext={taskIntent?.action === 'workspace' && !!intentTask?.project_id && intentTask.project_id !== 'local'} sharedSendBusy={sendBusy||messageRecoveryUnavailable} onSendBusyChange={changeSendBusy} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} key={taskIntent?.action==='workspace'?taskIntent.taskId:'execution'} initialTaskId={taskIntent?.action==='workspace'?intentTask?.id:selected?.id} language={language} connected={status === 'connected'} projects={projects} tasks={taskIntent?.action==='workspace'&&intentTask?[intentTask]:tasks} projectId={taskIntent?.action==='workspace'?intentTask?.project_id??'':selected?.project_id ?? projectId} onProjectChange={id => { setProjectId(id); createKey.current = null; }} refreshTasks={refresh} />)}
+          {visit.page === 'settings' && <SettingsPanel key={settingsSection} language={language} onLanguage={setLanguage} status={status}
+            initialSection={settingsSection} recovery={recovery} hostRegistration={hostRegistration} />}
+      {visit.page === 'search' && <>
+        <label className="sr-only" htmlFor="task-search">{c.searchTasks}</label>
+        <Input id="task-search" value={query} onChange={event => setQuery(event.target.value)} placeholder={c.searchPlaceholder} data-page-autofocus onKeyDown={event => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && matches[0]) { event.preventDefault(); openTask(matches[0].id); }
+        }} />
+        {matches.length ? <ul className="search-results">{matches.map(task => <li key={task.id}>
+          <Button className="record-button" onClick={() => openTask(task.id)} title={task.goal}><span>{task.goal}</span><small>{projectName(task.project_id)}</small><span className="task-state">{stateText(observedState(task))}</span></Button>
+        </li>)}</ul> : <p>{c.noMatches}</p>}
+      </>}
+      {visit.page === 'conversion' && <><label htmlFor="conversion-summary">{c.summary}</label><Textarea id="conversion-summary" rows={5} value={conversionSummary} maxLength={8192} onChange={event => { setConversionSummary(event.target.value); createKey.current = null; }} /><label>{t.project}<Select value={conversionProject ?? ''} onChange={value => { setConversionProject(value); createKey.current = null; }}>
+        <SelectOption value="">{t.localDrafts}</SelectOption>{projects.filter(project => !project.archived || project.id === conversionProject).map(project => <SelectOption key={project.id} value={project.id} disabled={project.archived}>{project.name}</SelectOption>)}
+      </Select></label>
+      {conversionSource !== undefined && (conversionSource === 'local' ? '' : conversionSource) !== conversionProject &&
+        <p>{c.convertSource} · {projectName(conversionSource)}. {c.convertCrossProject}</p>}
+      <Button className="primary" disabled={busy || status !== 'connected' || !conversionSummary.trim() || !!projectById.get(conversionProject ?? '')?.archived} onClick={() => void createTask(undefined, conversionSummary, conversionProject)}>{c.createDraft}</Button></>}
+        </div>
+      </section>)}
     </div></div>
-    {showingCanvas && status === 'connected' && (!selected || tab === 'conversation' && (canCompose || !!goal && needsRecovery)) && <div className="composer-wrap">
-      <form className="composer" data-testid="goal-composer" onSubmit={selected ? sendTaskMessage : createTask}>
+    {showingCanvas && status === 'connected' && (!selected || tab === 'conversation' && (canCompose || !!goal && needsRecovery)) && <div className="composer-wrap" hidden={page !== null}>
+      <Form className="composer" data-testid="goal-composer" onSubmit={selected ? sendTaskMessage : createTask}>
         <label className="sr-only" htmlFor="goal">{selected ? c.message : t.goal}</label>
-        <textarea ref={composer} data-testid="goal-input" id="goal" disabled={busy || sendBusy || (!!selected && !canCompose)} value={goal} maxLength={selected ? 16384 : 8192}
+        <Textarea ref={composer} data-testid="goal-input" id="goal" disabled={busy || sendBusy || (!!selected && !canCompose)} value={goal} maxLength={selected ? 16384 : 8192}
           onChange={event => { setGoal(event.target.value); createKey.current = null; }}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
           placeholder={selected ? c.messagePlaceholder : c.goalPlaceholder} required rows={2} />
         <div className="composer-controls">
           {!selected && <label className="composer-project"><Icon name="folder" /><span className="sr-only">{t.project}</span>
-            <select disabled={busy} value={projectId} onChange={event => { setProjectId(event.target.value); createKey.current = null; }}>
-              <option value="">{t.localDrafts}</option>
-              {projects.map(project => <option key={project.id} value={project.id} disabled={project.archived}>{project.name}{project.archived ? ` (${t.archived})` : ''}</option>)}
-            </select>
+            <Select disabled={busy} value={projectId} onChange={value => { setProjectId(value); createKey.current = null; }}>
+              <SelectOption value="">{t.localDrafts}</SelectOption>
+              {projects.map(project => <SelectOption key={project.id} value={project.id} disabled={project.archived}>{project.name}{project.archived ? ` (${t.archived})` : ''}</SelectOption>)}
+            </Select>
           </label>}
           {selected && <span className="sr-only">{selectedConnection?.name}</span>}
-          <button type="submit" className="send-button primary" aria-label={selected ? c.send : t.create} title={`${selected ? c.send : t.create} (Enter)`}
-            disabled={busy || sendBusy || !goal.trim() || (!!selected && !canCompose) || (!selected && !!projectById.get(projectId)?.archived)}><Icon name="send" /></button>
+          <Button type="submit" className="send-button primary" aria-label={selected ? c.send : t.create} title={`${selected ? c.send : t.create} (Enter)`}
+            disabled={busy || sendBusy || !goal.trim() || (!!selected && !canCompose) || (!selected && !!projectById.get(projectId)?.archived)}><Icon name="send" /></Button>
         </div>
-      </form>
+      </Form>
     </div>}
-    </main>
-    {dialog && <ContextDialog title={dialogTitle} closeLabel={c.close} onClose={() => setDialog(null)} wide={dialog === 'projects' || dialog === 'execution' || dialog === 'standalone'}>
-      {dialog === 'projects' && <Projects projects={projects} selectedId={projectId} onSelect={id => { setProjectId(id); createKey.current = null; }} refresh={refresh} connected={status === 'connected'} language={language} />}
-      {dialog === 'standalone' && <StandaloneConversations language={language} connected={status==='connected'} onBusy={setBusy} onConvert={(summary,sourceProject)=>{setConversionProject(sourceProject==='local'?'':sourceProject);setConversionSource(sourceProject);setConversionSummary(summary);createKey.current=null;setDialog('conversion');}} />}
-      {dialog === 'execution' && (taskIntent?.action==='workspace'&&!intentTask?<p>{taskActionsMessages[language].missing}</p>:<ManagedSessions fixedTaskContext={taskIntent?.action === 'workspace' && !!intentTask?.project_id && intentTask.project_id !== 'local'} sharedSendBusy={sendBusy||messageRecoveryUnavailable} onSendBusyChange={changeSendBusy} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} key={taskIntent?.action==='workspace'?taskIntent.taskId:'execution'} initialTaskId={taskIntent?.action==='workspace'?intentTask?.id:selected?.id} language={language} connected={status === 'connected'} projects={projects} tasks={taskIntent?.action==='workspace'&&intentTask?[intentTask]:tasks} projectId={taskIntent?.action==='workspace'?intentTask?.project_id??'':selected?.project_id ?? projectId} onProjectChange={id => { setProjectId(id); createKey.current = null; }} refreshTasks={refresh} />)}
-      {dialog === 'settings' && <>
-        <div className="filter-row" aria-label={c.settings}>{(['general','background','recovery','hosts'] as const).map(section =>
-          <button key={section} type="button" aria-pressed={settingsSection === section} onClick={() => setSettingsSection(section)}>{c.sections[section]}</button>)}</div>
-        {settingsSection === 'general' && <dl className="settings-list">
-          <dt>{c.appearance}</dt><dd>{c.light}</dd>
-          <dt><label htmlFor="ui-language">{t.language}</label></dt>
-          <dd><select id="ui-language" value={language} onChange={event => setLanguage(event.target.value as Language)}><option value="en">English</option><option value="zh">简体中文</option></select></dd>
-          <dt>{c.sections.background}</dt><dd>{status === 'disconnected' ? c.offline : t[status]}</dd>
-        </dl>}
-        {settingsSection === 'background' && <><BackgroundService language={language} connected={status === 'connected'} /><BackgroundServiceSettings language={language} /></>}
-        {settingsSection === 'recovery' && <RecoveryCenter language={language} controller={recovery} />}
-        {settingsSection === 'hosts' && <Hosts inline language={language} daemonConnected={status === 'connected'} session={hostRegistration} />}
-      </>}
-      {dialog === 'search' && <>
-        <label className="sr-only" htmlFor="task-search">{c.searchTasks}</label>
-        <input id="task-search" value={query} onChange={event => setQuery(event.target.value)} placeholder={c.searchPlaceholder} data-dialog-autofocus onKeyDown={event => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing && matches[0]) { event.preventDefault(); openTask(matches[0].id); }
-        }} />
-        {matches.length ? <ul className="search-results">{matches.map(task => <li key={task.id}>
-          <button onClick={() => openTask(task.id)} title={task.goal}><span>{task.goal}</span><small>{projectName(task.project_id)}</small><span className="task-state">{stateText(observedState(task))}</span></button>
-        </li>)}</ul> : <p>{c.noMatches}</p>}
-      </>}
-      {dialog === 'conversion' && <>{error && <div className="error" role="alert"><strong>{t.error}</strong><p>{error}</p></div>}<label htmlFor="conversion-summary">{c.summary}</label><textarea id="conversion-summary" rows={5} value={conversionSummary} maxLength={8192} onChange={event => { setConversionSummary(event.target.value); createKey.current = null; }} /><label>{t.project}<select value={conversionProject ?? ''} onChange={event => { setConversionProject(event.target.value); createKey.current = null; }}>
-        <option value="">{t.localDrafts}</option>{projects.filter(project => !project.archived || project.id === conversionProject).map(project => <option key={project.id} value={project.id} disabled={project.archived}>{project.name}</option>)}
-      </select></label>
-      {conversionSource !== undefined && (conversionSource === 'local' ? '' : conversionSource) !== conversionProject &&
-        <p>{c.convertSource} · {projectName(conversionSource)}. {c.convertCrossProject}</p>}
-      <button className="primary" disabled={busy || status !== 'connected' || !conversionSummary.trim() || !!projectById.get(conversionProject ?? '')?.archived} onClick={() => void createTask(undefined, conversionSummary, conversionProject)}>{c.createDraft}</button></>}
-    </ContextDialog>}
-  </div>;
+    </AppShell.Main>
+  </AppShell>;
 }
 const eventLabels: Record<string, [string, string]> = {
   'task.created': ['Task created', '已创建任务'],

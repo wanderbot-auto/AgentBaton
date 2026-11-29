@@ -1,3 +1,4 @@
+import { Button, Disclosure, DisclosureLabel, Form, Input, Select, SelectOption, Textarea } from './ui';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, acknowledgeTaskMessage, DaemonError, taskAllowsExecution, type Task } from './api';
 import { sessionApi, type ManagedSession, type NamedConnection } from './session-api';
@@ -6,7 +7,7 @@ import { quickConversationMessages } from './quick-conversation-i18n';
 import { canvasMessages } from './canvas-i18n';
 import { groupTranscript, taskMessageText, useTaskThreadHistory } from './task-thread-history';
 
-type Props = { language: Language; connected: boolean; busy: boolean; tasks: Task[]; sessions: ManagedSession[]; connections: NamedConnection[]; uncertainSessions: Set<string>; onUncertain: (id:string)=>void; onBusy:(busy:boolean)=>void; refresh:()=>Promise<void>; summary:string; summaryProject?:string; onSummary:(text:string,projectId?:string)=>void; onConvert:(summary:string,projectId?:string)=>void };
+type Props = { language: Language; connected: boolean; busy: boolean; tasks: Task[]; sessions: ManagedSession[]; connections: NamedConnection[]; uncertainSessions: Set<string>; onUncertain: (id:string)=>void; onBusy:(busy:boolean)=>void; refresh:()=>Promise<void>; summary:string; summaryProject?:string; onSummary:(text:string,projectId?:string)=>void; onConvert:(summary:string,projectId:string | undefined,opener:HTMLButtonElement)=>void };
 const fits = (text:string) => text.length <= 8192 && new TextEncoder().encode(text).length <= 8192;
 const sameSession = (a:ManagedSession,b:ManagedSession) => ['id','task_id','project_id','workspace_id','connection_id','grant_id'].every(key => a[key as keyof ManagedSession] === b[key as keyof ManagedSession]);
 export function QuickConversation(props: Props) {
@@ -62,22 +63,21 @@ export function QuickConversation(props: Props) {
     props.onSummary(summary,session.project_id); setError('');
   }
   const choices = sessions.filter(s => tasks.some(row => row.id === s.task_id));
-  return <section className="quick-thread">
-    <h1>{t.title}</h1>
-    {!!choices.length && <label>{t.choose}<select value={id} disabled={props.busy} onChange={event => {
-      setId(event.target.value); setText(''); setChosen(new Map()); setIncludeGoal(false); setFresh(null); setSelecting(false);
-    }}><option value="">{t.placeholder}</option>{choices.map(s => <option key={s.id} value={s.id}>
+  return <section className="quick-thread" aria-label={t.title}>
+    {!!choices.length && <label>{t.choose}<Select value={id} disabled={props.busy} onChange={selectedValue => {
+      setId(selectedValue); setText(''); setChosen(new Map()); setIncludeGoal(false); setFresh(null); setSelecting(false);
+    }}><SelectOption value="">{t.placeholder}</SelectOption>{choices.map(s => <SelectOption key={s.id} value={s.id}>
       {tasks.find(row => row.id === s.task_id)?.goal} · {connections.find(row => row.id === s.connection_id)?.name ?? c.unavailable}
-    </option>)}</select></label>}
+    </SelectOption>)}</Select></label>}
     {session && <>
       <div className="conversation-tools">
-        {history.before !== null && <button type="button" disabled={!connected || history.loading} onClick={history.loadEarlier}>{c.olderMessages}</button>}
-        {history.moreRecent && <button type="button" disabled={!connected} onClick={history.loadRecent}>{c.newerMessages}</button>}
-        {history.detached && <button type="button" disabled={!connected || history.loading} onClick={history.loadLatest}>{c.latestMessages}</button>}
-        <button type="button" disabled={!connected||props.busy||loading} onClick={() => { setTick(n=>n+1); void props.refresh(); }}>{t.refresh}</button>
-        {!!conversation.length && <button type="button" aria-pressed={selecting} onClick={() => setSelecting(value => !value)}>{zh ? '选摘转任务' : 'Select excerpts for task'}</button>}
+        {history.before !== null && <Button type="button" disabled={!connected || history.loading} onClick={history.loadEarlier}>{c.olderMessages}</Button>}
+        {history.moreRecent && <Button type="button" disabled={!connected} onClick={history.loadRecent}>{c.newerMessages}</Button>}
+        {history.detached && <Button type="button" disabled={!connected || history.loading} onClick={history.loadLatest}>{c.latestMessages}</Button>}
+        <Button type="button" disabled={!connected||props.busy||loading} onClick={() => { setTick(n=>n+1); void props.refresh(); }}>{t.refresh}</Button>
+        {!!conversation.length && <Button type="button" aria-pressed={selecting} onClick={() => setSelecting(value => !value)}>{zh ? '选摘转任务' : 'Select excerpts for task'}</Button>}
       </div>
-      {history.error && <div role="alert"><p>{c.historyError}</p><button type="button" onClick={history.retry}>{t.refresh}</button></div>}
+      {history.error && <div role="alert"><p>{c.historyError}</p><Button type="button" onClick={history.retry}>{t.refresh}</Button></div>}
       {history.loading && <p role="status">{c.loadingMessages}</p>}
       {history.ready && !conversation.length && <p>{c.noMessages}</p>}
       <ol className="transcript">{conversation.map(({first, user, text: body, parts}) =>
@@ -85,7 +85,7 @@ export function QuickConversation(props: Props) {
           <header><strong>{user ? t.user : t.agent}</strong></header>
           {selecting ? parts.map(event => {
             const excerpt = `${user ? t.user : t.agent}: ${taskMessageText(event)}`;
-            return <label key={event.event_id}><input type="checkbox" checked={chosen.has(event.event_id)} onChange={change => {
+            return <label key={event.event_id}><Input type="checkbox" checked={chosen.has(event.event_id)} onChange={change => {
               const checked = change.target.checked;
               setChosen(previous => {
                 const next = new Map(previous);
@@ -95,18 +95,19 @@ export function QuickConversation(props: Props) {
             }} />{excerpt}</label>;
           }) : <p>{body}</p>}
         </li>)}</ol>
-      {selecting && <div className="conversation-tools"><label><input type="checkbox" checked={includeGoal} onChange={event=>setIncludeGoal(event.target.checked)} />{t.include}</label><button type="button" disabled={!task || task.project_id !== session.project_id} onClick={selectContext}>{t.selected}</button></div>}
-      <form onSubmit={event=>void send(event)}>
-          <label>{t.message}<textarea value={text} onChange={event=>setText(event.target.value)} maxLength={16384} disabled={props.busy||blocked||!verified||fresh?.session.state!=='ready'} /></label>
-          <button type="submit" disabled={!canSend}>{t.send}</button>
+      {selecting && <div className="conversation-tools"><label><Input type="checkbox" checked={includeGoal} onChange={event=>setIncludeGoal(event.target.checked)} />{t.include}</label><Button type="button" disabled={!task || task.project_id !== session.project_id} onClick={selectContext}>{t.selected}</Button></div>}
+      <Form onSubmit={event=>void send(event)}>
+          <label>{t.message}<Textarea value={text} onChange={event=>setText(event.target.value)} maxLength={16384} disabled={props.busy||blocked||!verified||fresh?.session.state!=='ready'} /></label>
+          <Button type="submit" disabled={!canSend}>{t.send}</Button>
           {blocked ? <p role="status">{t.uncertain}</p> : !loading && (!verified || fresh?.session.state !== 'ready') && <p>{connection ? t.unavailable : t.missing}</p>}
-        </form>
+        </Form>
     </>}
     {error && <p role="alert">{error}</p>}
-    <details open={props.summary ? true : undefined}><summary>{zh ? '从摘要创建任务' : 'Create task from notes'}</summary>
-      <label htmlFor="quick-summary">{t.summary}</label><textarea id="quick-summary" value={props.summary} maxLength={8192} rows={4} onChange={event=>props.onSummary(event.target.value)} />
+    <Disclosure open={props.summary ? true : undefined}><DisclosureLabel>{zh ? '从摘要创建任务' : 'Create task from notes'}</DisclosureLabel>
+      <label htmlFor="quick-summary">{t.summary}</label><Textarea id="quick-summary" value={props.summary} maxLength={8192} rows={4} onChange={event=>props.onSummary(event.target.value)} />
+      {props.summaryProject !== undefined && <p>{t.project}: {props.summaryProject}</p>}
       {!fits(props.summary) && <p role="alert">{t.tooLong}</p>}
-      <button type="button" className="primary" disabled={props.busy||!connected||!props.summary.trim()||!fits(props.summary)} onClick={()=>props.onConvert(props.summary,props.summaryProject)}>{t.convert}</button>
-    </details>
+      <Button type="button" className="primary" disabled={props.busy||!connected||!props.summary.trim()||!fits(props.summary)} onClick={event=>props.onConvert(props.summary,props.summaryProject,event.currentTarget)}>{t.convert}</Button>
+    </Disclosure>
   </section>;
 }

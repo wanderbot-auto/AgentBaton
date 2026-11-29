@@ -1,3 +1,4 @@
+import { Button, Disclosure, DisclosureLabel, Fieldset, Form, Input, Select, SelectOption, Textarea, Title } from './ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, acknowledgeTaskMessage, DaemonError, type JournalEvent, type ManagedWorkspace, type Project, type Task } from './api';
 import { sessionApi, type ExecutionGrant, type ManagedSession, type NamedConnection } from './session-api';
@@ -27,8 +28,8 @@ function boundWorkspaceChoice(task: Task | undefined, project: Project | undefin
 // Local render provenance only; never an approval or IPC field.
 export function initialTaskSelectionCurrent(applied: string, rendered: string): boolean { return applied === rendered; }
 
-interface Props { language: Language; connected: boolean; projects: Project[]; tasks: Task[]; projectId: string; onProjectChange: (id: string) => void; refreshTasks: () => Promise<void>; initialTaskId?: string; fixedTaskContext?: boolean; uncertainSessions?: Set<string>; onUncertain?: (id: string) => void; sharedSendBusy?: boolean; onSendBusyChange?: (busy: boolean) => void }
-export function ManagedSessions({ language, connected, projects, tasks, projectId, onProjectChange, refreshTasks, initialTaskId, fixedTaskContext, uncertainSessions, onUncertain, sharedSendBusy, onSendBusyChange }: Props) {
+interface Props { embedded?: boolean; language: Language; connected: boolean; projects: Project[]; tasks: Task[]; projectId: string; onProjectChange: (id: string) => void; refreshTasks: () => Promise<void>; initialTaskId?: string; fixedTaskContext?: boolean; uncertainSessions?: Set<string>; onUncertain?: (id: string) => void; sharedSendBusy?: boolean; onSendBusyChange?: (busy: boolean) => void }
+export function ManagedSessions({ embedded = false, language, connected, projects, tasks, projectId, onProjectChange, refreshTasks, initialTaskId, fixedTaskContext, uncertainSessions, onUncertain, sharedSendBusy, onSendBusyChange }: Props) {
   const t = sessionMessages[language], codeText = taskCodeWorkspaceMessages[language];
   const advanced = language === 'zh' ? '高级设置' : 'Advanced settings';
   const review = language === 'zh' ? '审阅执行范围' : 'Review execution scope';
@@ -271,12 +272,12 @@ export function ManagedSessions({ language, connected, projects, tasks, projectI
     } finally { sending.current = false; setBusy(false); onSendBusyChange?.(false); }
   }
   const shownSessions = fixedTaskContext ? sessions.filter(record => record.task_id === initialTaskId) : sessions;
-  const refreshButton = <button disabled={!connected || busy || loading} onClick={() => { void refresh(); void refreshScope(); void refreshTask(); if (selected) { browsingOlderOutput.current = false; void refreshEvidence(selected); } }}>{t.refresh}</button>;
+  const refreshButton = <Button disabled={!connected || busy || loading} onClick={() => { void refresh(); void refreshScope(); void refreshTask(); if (selected) { browsingOlderOutput.current = false; void refreshEvidence(selected); } }}>{t.refresh}</Button>;
   const preparingWorkspace = needsTaskWorkspace && task && <div data-testid="session-task-workspace-entry">
     <p>{codeText.executionWorkspace}</p><TaskCodeWorkspace key={`${initialSelectionStamp}:${task.id}`} task={task} language={language} connected={connected} autoOpen compact={fixedTaskContext} onBindingReady={bindingReady} />
   </div>;
-  return <section className="managed-sessions" aria-labelledby="sessions-title">
-    <div className="section-heading"><h2 id="sessions-title" className={fixedTaskContext ? 'sr-only' : undefined}>{t.sessions}</h2>{!fixedTaskContext && refreshButton}</div>
+  return <section className="managed-sessions" aria-label={embedded ? t.sessions : undefined} aria-labelledby={embedded ? undefined : "sessions-title"}>
+    {(!embedded || !fixedTaskContext) && <div className="section-heading">{!embedded && <Title order={2} id="sessions-title" className={fixedTaskContext ? 'sr-only' : undefined}>{t.sessions}</Title>}{!fixedTaskContext && refreshButton}</div>}
     {fixedTaskContext && <p>{projects.find(project => project.id === projectId)?.name ?? messages[language].localDrafts}</p>}
     {error && <div className="error" role="alert"><strong>{t.error}</strong><p>{error}</p></div>}
     {!connected && <p>{t.unavailable}</p>}
@@ -284,40 +285,40 @@ export function ManagedSessions({ language, connected, projects, tasks, projectI
     {taskId && !taskFresh && <p className="hint">{t.taskWorkspaceReadRequired}</p>}
     {!connections.length && <p>{t.noConnection}</p>}
     {fixedTaskContext && preparingWorkspace}
-    <fieldset disabled={busy || !connected} className="session-scope"><legend>{t.grantTitle}</legend>
+    <Fieldset disabled={busy || !connected} className="session-scope"><legend>{t.grantTitle}</legend>
       {!(fixedTaskContext && initialTaskId) && <>
-        <label htmlFor="session-project">{t.project}</label><select id="session-project" value={projectId} onChange={event => onProjectChange(event.target.value)}><option value="">{t.choose}</option>{projects.filter(record => !record.archived).map(record => <option key={record.id} value={record.id}>{record.name}</option>)}</select>
-      <label htmlFor="session-task">{t.task}</label><select id="session-task" value={taskId} onChange={event => setTaskId(event.target.value)}><option value="">{t.choose}</option>{tasks.filter(record => record.project_id === projectId).map(record => <option key={record.id} value={record.id} disabled={record.state !== 'draft'}>{record.goal} ({record.state})</option>)}</select>
+        <label htmlFor="session-project">{t.project}</label><Select id="session-project" value={projectId} onChange={selectedValue => onProjectChange(selectedValue)}><SelectOption value="">{t.choose}</SelectOption>{projects.filter(record => !record.archived).map(record => <SelectOption key={record.id} value={record.id}>{record.name}</SelectOption>)}</Select>
+      <label htmlFor="session-task">{t.task}</label><Select id="session-task" value={taskId} onChange={selectedValue => setTaskId(selectedValue)}><SelectOption value="">{t.choose}</SelectOption>{tasks.filter(record => record.project_id === projectId).map(record => <SelectOption key={record.id} value={record.id} disabled={record.state !== 'draft'}>{record.goal} ({record.state})</SelectOption>)}</Select>
       </>}
-      <label htmlFor="session-workspace">{t.workspace}</label><select id="session-workspace" value={workspaceId} disabled={!initialSelectionReady || !scopeCurrent || unresolvedPreparation || unboundBlocked || boundChoice !== undefined} onChange={event => { if (!taskWorkspacePreparationUnresolved(taskId) && boundChoice === undefined) setWorkspaceId(event.target.value); }}><option value="">{t.choose}</option>{workspaces.filter(record => record.project_id === projectId).map(record => <option key={record.id} value={record.id} disabled={record.state !== 'ready'}>{fixedTaskContext ? (record.root.split('/').filter(Boolean).at(-1) ?? record.id) : record.root} ({record.state})</option>)}</select>
-      <label htmlFor="session-connection">{t.connection}</label><select id="session-connection" value={connectionId} onChange={event => setConnectionId(event.target.value)}><option value="">{t.choose}</option>{connections.map(record => <option key={record.id} value={record.id} disabled={record.probe_state !== 'ready'}>{record.name} ({record.probe_state})</option>)}</select>
-    </fieldset>
-    <details><summary>{advanced}</summary>
-      <fieldset disabled={busy || !connected} className="session-scope">
-      <label htmlFor="grant-attempts">{t.attempts}</label><input id="grant-attempts" type="number" min={1} max={100} value={attempts} onChange={event => setAttempts(Number(event.target.value))} />
-      <label htmlFor="grant-concurrency">{t.concurrency}</label><input id="grant-concurrency" type="number" min={1} max={attempts} value={concurrency} onChange={event => setConcurrency(Number(event.target.value))} />
-      <label htmlFor="grant-duration">{t.duration}</label><input id="grant-duration" type="number" min={1} max={3600} value={duration} onChange={event => setDuration(Number(event.target.value))} />
-      </fieldset>
+      <label htmlFor="session-workspace">{t.workspace}</label><Select id="session-workspace" value={workspaceId} disabled={!initialSelectionReady || !scopeCurrent || unresolvedPreparation || unboundBlocked || boundChoice !== undefined} onChange={selectedValue => { if (!taskWorkspacePreparationUnresolved(taskId) && boundChoice === undefined) setWorkspaceId(selectedValue); }}><SelectOption value="">{t.choose}</SelectOption>{workspaces.filter(record => record.project_id === projectId).map(record => <SelectOption key={record.id} value={record.id} disabled={record.state !== 'ready'}>{fixedTaskContext ? (record.root.split('/').filter(Boolean).at(-1) ?? record.id) : record.root} ({record.state})</SelectOption>)}</Select>
+      <label htmlFor="session-connection">{t.connection}</label><Select id="session-connection" value={connectionId} onChange={selectedValue => setConnectionId(selectedValue)}><SelectOption value="">{t.choose}</SelectOption>{connections.map(record => <SelectOption key={record.id} value={record.id} disabled={record.probe_state !== 'ready'}>{record.name} ({record.probe_state})</SelectOption>)}</Select>
+    </Fieldset>
+    <Disclosure><DisclosureLabel>{advanced}</DisclosureLabel>
+      <Fieldset disabled={busy || !connected} className="session-scope">
+      <label htmlFor="grant-attempts">{t.attempts}</label><Input id="grant-attempts" type="number" min={1} max={100} value={attempts} onChange={event => setAttempts(Number(event.target.value))} />
+      <label htmlFor="grant-concurrency">{t.concurrency}</label><Input id="grant-concurrency" type="number" min={1} max={attempts} value={concurrency} onChange={event => setConcurrency(Number(event.target.value))} />
+      <label htmlFor="grant-duration">{t.duration}</label><Input id="grant-duration" type="number" min={1} max={3600} value={duration} onChange={event => setDuration(Number(event.target.value))} />
+      </Fieldset>
       {fixedTaskContext && refreshButton}
-    </details>
+    </Disclosure>
     {task?.code_workspace_binding != null && <p className="hint" role="status">{boundChoice === null || !taskFresh || !scopeCurrent ? t.taskWorkspaceUnavailable : t.taskWorkspaceLocated}{!fixedTaskContext && <> {t.taskWorkspaceNotAuthority}</>}</p>}
     {!fixedTaskContext && preparingWorkspace}
     {unboundDraft && !taskFresh && <p className="hint">{taskReading ? codeText.executionChecking : codeText.executionRetry}</p>}
     {!canGrant && !preparingWorkspace && !loading && !taskReading && <p className="hint">{t.grantUnavailable}</p>}
-    <details data-testid="session-scope-review" open={fixedTaskContext ? undefined : true}>
-      <summary>{review}</summary>
+    <Disclosure data-testid="session-scope-review" open={fixedTaskContext ? undefined : true}>
+      <DisclosureLabel>{review}</DisclosureLabel>
     <dl><dt>{t.recipient}</dt><dd>{connection ? `${connection.name} · ${connection.provider} · ${connection.identity_ref} (${connection.identity_status})` : t.choose}</dd><dt>{t.writable}</dt><dd>{workspace?.root ?? t.choose}</dd><dt>{t.host}</dt><dd>{connection?.host_id ?? t.unknown}</dd></dl>
     <p>{t.nativeConfirmation} {t.advisory}</p>
-    <label className="acknowledgement"><input type="checkbox" checked={acknowledgedCurrent} disabled={busy || !canGrant} onChange={event => { setAcknowledged(event.target.checked); setAcknowledgementContext(selectionContext); }} />{t.acknowledgement}</label>
-    <button disabled={busy || !canGrant || !acknowledgedCurrent || !Number.isSafeInteger(attempts) || attempts < 1 || !Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > attempts || !Number.isSafeInteger(duration) || duration < 1 || duration > 3600} onClick={() => {
+    <label className="acknowledgement"><Input type="checkbox" checked={acknowledgedCurrent} disabled={busy || !canGrant} onChange={event => { setAcknowledged(event.target.checked); setAcknowledgementContext(selectionContext); }} />{t.acknowledgement}</label>
+    <Button disabled={busy || !canGrant || !acknowledgedCurrent || !Number.isSafeInteger(attempts) || attempts < 1 || !Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > attempts || !Number.isSafeInteger(duration) || duration < 1 || duration > 3600} onClick={() => {
       if (taskWorkspacePreparationUnresolved(taskId) || !canGrant || !acknowledgedCurrent || selectionCurrent.current !== selectionContext) return;
       const scope = { project_id: projectId, workspace_id: workspaceId, connection_id: connectionId, max_attempts: attempts, max_concurrency: concurrency, max_duration_ms: duration * 1000 };
       void mutate(JSON.stringify(['grant', scope]), key => sessionApi.grantsCreate(scope, key), record => { if (selectionCurrent.current !== selectionContext || record.project_id !== projectId) return; setGrants(current => [...current, record]); setGrantId(record.id); setGrantContext(selectionContext); setAcknowledged(false); });
-    }}>{t.grant}</button>
-    </details>
-    {(!fixedTaskContext || matchingGrants.length > 0 || grant) && <div className="session-start"><label htmlFor="session-grant">{t.grantSelect}</label><select id="session-grant" disabled={busy || !scopeCurrent || !boundUsable} value={grant?.id ?? ''} onChange={event => { setGrantId(event.target.value); setGrantContext(selectionContext); }}><option value="">{t.choose}</option>{matchingGrants.map(record => <option key={record.id} value={record.id}>{t.active} · {new Date(record.expires_at_ms).toLocaleString()}</option>)}</select>
-      {grant && <><p role="status">{grant.revoked ? t.revoked : grant.expires_at_ms <= Date.now() ? t.expired : t.active}</p><dl><dt>{t.expiry}</dt><dd>{new Date(grant.expires_at_ms).toISOString()}</dd><dt>{t.attempts}</dt><dd>{grant.scope.max_attempts}</dd><dt>{t.concurrency}</dt><dd>{grant.scope.max_concurrency}</dd><dt>{t.duration}</dt><dd>{grant.scope.max_duration_ms / 1000}</dd><dt>{t.networkScope}</dt><dd>{grant.scope.network.mode}</dd></dl><details><summary>{t.enforcement}</summary><pre>{JSON.stringify(grant.enforcement, null, 2)}</pre></details><p className="hint">{t.advisory}</p><button disabled={busy || grant.revoked || !connected} onClick={() => void mutate(JSON.stringify(['revoke', grant.id, grant.revision]), key => sessionApi.grantsRevoke(grant, key), record => setGrants(current => current.map(existing => existing.id === record.id ? record : existing)))}>{t.revoke}</button></>}
-      {typeof boundChoice === 'string' && <button type="button" className="primary" disabled={!canSession} onClick={() => {
+    }}>{t.grant}</Button>
+    </Disclosure>
+    {(!fixedTaskContext || matchingGrants.length > 0 || grant) && <div className="session-start"><label htmlFor="session-grant">{t.grantSelect}</label><Select id="session-grant" disabled={busy || !scopeCurrent || !boundUsable} value={grant?.id ?? ''} onChange={selectedValue => { setGrantId(selectedValue); setGrantContext(selectionContext); }}><SelectOption value="">{t.choose}</SelectOption>{matchingGrants.map(record => <SelectOption key={record.id} value={record.id}>{t.active} · {new Date(record.expires_at_ms).toLocaleString()}</SelectOption>)}</Select>
+      {grant && <><p role="status">{grant.revoked ? t.revoked : grant.expires_at_ms <= Date.now() ? t.expired : t.active}</p><dl><dt>{t.expiry}</dt><dd>{new Date(grant.expires_at_ms).toISOString()}</dd><dt>{t.attempts}</dt><dd>{grant.scope.max_attempts}</dd><dt>{t.concurrency}</dt><dd>{grant.scope.max_concurrency}</dd><dt>{t.duration}</dt><dd>{grant.scope.max_duration_ms / 1000}</dd><dt>{t.networkScope}</dt><dd>{grant.scope.network.mode}</dd></dl><Disclosure><DisclosureLabel>{t.enforcement}</DisclosureLabel><pre>{JSON.stringify(grant.enforcement, null, 2)}</pre></Disclosure><p className="hint">{t.advisory}</p><Button disabled={busy || grant.revoked || !connected} onClick={() => void mutate(JSON.stringify(['revoke', grant.id, grant.revision]), key => sessionApi.grantsRevoke(grant, key), record => setGrants(current => current.map(existing => existing.id === record.id ? record : existing)))}>{t.revoke}</Button></>}
+      {typeof boundChoice === 'string' && <Button type="button" className="primary" disabled={!canSession} onClick={() => {
         if (!task || !canSession || taskWorkspacePreparationUnresolved(taskId) || selectionCurrent.current !== selectionContext) return;
         void mutate(JSON.stringify(['task-start', task.id, task.revision, workspaceId, connectionId, grantId]),
           async () => {
@@ -326,26 +327,26 @@ export function ManagedSessions({ language, connected, projects, tasks, projectI
             return receipt;
           },
           receipt => setSessionId(receipt.session_id));
-      }}>{language === 'zh' ? '启动任务并发送目标' : 'Start task and send goal'}</button>}
-      {(!fixedTaskContext || typeof boundChoice !== 'string') && <button title={t.startHelp} disabled={!canSession} onClick={() => {
+      }}>{language === 'zh' ? '启动任务并发送目标' : 'Start task and send goal'}</Button>}
+      {(!fixedTaskContext || typeof boundChoice !== 'string') && <Button title={t.startHelp} disabled={!canSession} onClick={() => {
         if (!taskWorkspacePreparationUnresolved(taskId) && canSession && task && selectionCurrent.current === selectionContext) void mutate(JSON.stringify(['session', task.id, task.revision, workspaceId, connectionId, grantId]), key => sessionApi.sessionsCreate(task.id, task.revision, workspaceId, connectionId, grantId, key), record => { setSessions(current => mergeSessions(current, [record])); setSessionId(record.id); });
-      }}>{t.newSession}</button>}{!grantMatches && <p className="hint">{t.sessionUnavailable}</p>}
+      }}>{t.newSession}</Button>}{!grantMatches && <p className="hint">{t.sessionUnavailable}</p>}
     </div>}
-    {(!fixedTaskContext || shownSessions.length > 0) && <div className="workspace"><section>{!shownSessions.length && <p>{t.emptySessions}</p>}<ul className="task-list">{shownSessions.map(record => <li key={record.id}><button disabled={busy} aria-label={`${connections.find(item => item.id === record.connection_id)?.name ?? record.connection_id} · ${stateText(record.state)} · ${record.id}`} aria-pressed={sessionId === record.id} onClick={() => setSessionId(record.id)}><strong>{connections.find(item => item.id === record.connection_id)?.name ?? record.connection_id}</strong><span>{stateText(record.state)}</span></button></li>)}</ul></section>
-      <section className="inspector">{selected ? <><p role="status">{stateText(selected.state)}{selected.turn_state ? ` · ${stateText(selected.turn_state)}` : ''}{!sessionFresh && !['stopped', 'failed', 'outcome_unknown'].includes(selected.state) ? ` · ${t.stale}` : ''}</p><details><summary>{advanced}</summary><dl><dt>{t.task}</dt><dd>{selected.task_id}</dd><dt>{t.connection}</dt><dd>{selected.connection_id}</dd><dt>{t.recipient}</dt><dd>{connections.find(record => record.id === selected.connection_id)?.name ?? selected.connection_id}</dd><dt>{t.workspace}</dt><dd>{selected.workspace_id}</dd><dt>{t.writable}</dt><dd>{sessionWorkspace?.root ?? t.unknown}</dd><dt>{t.grantSelect}</dt><dd>{selected.grant_id}</dd><dt>{t.lastObserved}</dt><dd>{selected.updated_at}</dd></dl></details>{selected.last_error && <p>{selected.last_error}</p>}
-        <form onSubmit={send}><label htmlFor="session-message">{t.message}</label><textarea id="session-message" value={text} onChange={event => setText(event.target.value)} disabled={busy || sharedSendBusy || !connected || !sessionFresh || selected.state !== 'ready' || taskUncertainSend} maxLength={16384} rows={4} /><p className="hint">{t.promptHelp}</p><button disabled={busy || sharedSendBusy || !connected || !sessionFresh || selected.state !== 'ready' || !text.trim() || taskUncertainSend}>{t.send}</button></form>
-        {taskUncertainSend && <div className="error"><p>{t.uncertain}</p><button disabled={busy} onClick={() => { setText(''); /* Discarding text is not proof that an uncertain send did not execute. */ }}>{t.clearUncertain}</button></div>}
-        <button disabled={busy || !connected || !['starting', 'ready', 'running'].includes(selected.state)} onClick={() => void mutate(JSON.stringify(['cancel', selected.id, selected.revision]), key => sessionApi.sessionsCancel(selected, key), record => setSessions(current => mergeSessions(current, [record])))}>{t.cancel}</button><p className="hint">{t.cancelHelp}</p><p className="hint">{t.resumeUnsupported}</p>
-        <details ref={outputDetails} onToggle={event => {
+    {(!fixedTaskContext || shownSessions.length > 0) && <div className="workspace"><section>{!shownSessions.length && <p>{t.emptySessions}</p>}<ul className="task-list">{shownSessions.map(record => <li key={record.id}><Button disabled={busy} aria-label={`${connections.find(item => item.id === record.connection_id)?.name ?? record.connection_id} · ${stateText(record.state)} · ${record.id}`} aria-pressed={sessionId === record.id} onClick={() => setSessionId(record.id)}><strong>{connections.find(item => item.id === record.connection_id)?.name ?? record.connection_id}</strong><span>{stateText(record.state)}</span></Button></li>)}</ul></section>
+      <section className="inspector">{selected ? <><p role="status">{stateText(selected.state)}{selected.turn_state ? ` · ${stateText(selected.turn_state)}` : ''}{!sessionFresh && !['stopped', 'failed', 'outcome_unknown'].includes(selected.state) ? ` · ${t.stale}` : ''}</p><Disclosure><DisclosureLabel>{advanced}</DisclosureLabel><dl><dt>{t.task}</dt><dd>{selected.task_id}</dd><dt>{t.connection}</dt><dd>{selected.connection_id}</dd><dt>{t.recipient}</dt><dd>{connections.find(record => record.id === selected.connection_id)?.name ?? selected.connection_id}</dd><dt>{t.workspace}</dt><dd>{selected.workspace_id}</dd><dt>{t.writable}</dt><dd>{sessionWorkspace?.root ?? t.unknown}</dd><dt>{t.grantSelect}</dt><dd>{selected.grant_id}</dd><dt>{t.lastObserved}</dt><dd>{selected.updated_at}</dd></dl></Disclosure>{selected.last_error && <p>{selected.last_error}</p>}
+        <Form onSubmit={send}><label htmlFor="session-message">{t.message}</label><Textarea id="session-message" value={text} onChange={event => setText(event.target.value)} disabled={busy || sharedSendBusy || !connected || !sessionFresh || selected.state !== 'ready' || taskUncertainSend} maxLength={16384} rows={4} /><p className="hint">{t.promptHelp}</p><Button disabled={busy || sharedSendBusy || !connected || !sessionFresh || selected.state !== 'ready' || !text.trim() || taskUncertainSend}>{t.send}</Button></Form>
+        {taskUncertainSend && <div className="error"><p>{t.uncertain}</p><Button disabled={busy} onClick={() => { setText(''); /* Discarding text is not proof that an uncertain send did not execute. */ }}>{t.clearUncertain}</Button></div>}
+        <Button disabled={busy || !connected || !['starting', 'ready', 'running'].includes(selected.state)} onClick={() => void mutate(JSON.stringify(['cancel', selected.id, selected.revision]), key => sessionApi.sessionsCancel(selected, key), record => setSessions(current => mergeSessions(current, [record])))}>{t.cancel}</Button><p className="hint">{t.cancelHelp}</p><p className="hint">{t.resumeUnsupported}</p>
+        <Disclosure ref={outputDetails} onToggle={event => {
           if (!event.currentTarget.open) { ++evidenceRequest.current; return; }
           if (connected && !browsingOlderOutput.current) void refreshEvidence(selected);
-        }}><summary>{t.outputTitle}</summary>{outputError && <p role="alert">{outputError}</p>}
-          {olderOutputCursor !== null && <button type="button" disabled={!connected || busy} onClick={() => {
+        }}><DisclosureLabel>{t.outputTitle}</DisclosureLabel>{outputError && <p role="alert">{outputError}</p>}
+          {olderOutputCursor !== null && <Button type="button" disabled={!connected || busy} onClick={() => {
             browsingOlderOutput.current = true; void refreshEvidence(selected, olderOutputCursor, true);
-          }}>{language === 'zh' ? '更早的会话记录' : 'Earlier session output'}</button>}
-          {browsingOlderOutput.current && <button type="button" disabled={!connected || busy} onClick={() => {
+          }}>{language === 'zh' ? '更早的会话记录' : 'Earlier session output'}</Button>}
+          {browsingOlderOutput.current && <Button type="button" disabled={!connected || busy} onClick={() => {
             browsingOlderOutput.current = false; void refreshEvidence(selected, undefined, true);
-          }}>{language === 'zh' ? '最新的会话记录' : 'Latest session output'}</button>}{!events.length && <p>{evidenceLimited ? t.partialEvents : t.noEvents}</p>}<ol className="session-events">{events.map(event => <li key={event.event_id}>{sessionEventText(event) && <p className="message-text"><strong>{event.kind === 'session.message_queued' ? t.queuedMessage : t.agentMessage}</strong><br />{sessionEventText(event)}</p>}<details><summary>{event.kind} · {event.occurred_at}</summary><pre>{JSON.stringify(event.payload, null, 2)}</pre></details></li>)}</ol></details>
+          }}>{language === 'zh' ? '最新的会话记录' : 'Latest session output'}</Button>}{!events.length && <p>{evidenceLimited ? t.partialEvents : t.noEvents}</p>}<ol className="session-events">{events.map(event => <li key={event.event_id}>{sessionEventText(event) && <p className="message-text"><strong>{event.kind === 'session.message_queued' ? t.queuedMessage : t.agentMessage}</strong><br />{sessionEventText(event)}</p>}<Disclosure><DisclosureLabel>{event.kind} · {event.occurred_at}</DisclosureLabel><pre>{JSON.stringify(event.payload, null, 2)}</pre></Disclosure></li>)}</ol></Disclosure>
       </> : <p>{t.selected}</p>}</section></div>}
   </section>;
 }

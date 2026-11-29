@@ -56,6 +56,20 @@ tasks validation_policies validation_runs workspace_leases'''.split())
 READS = {'system_snapshot': 'system.snapshot', 'projects_list': 'projects.list',
          'connections_list': 'connections.list', 'sessions_list': 'sessions.list'}
 
+def assert_placeholder_only(control):
+    import runpy
+    helper = Path(__file__).with_name('mantine_picker.py')
+    if hashlib.sha256(helper.read_bytes()).hexdigest() != '3fd49076770fbac883d781a5a9bb51a28975921a242086251c858d5206afc1ab':
+        raise AssertionError('Unknown picker driver source')
+    if control.is_disabled():
+        expect(control).to_have_attribute('data-picker-count', '1')
+        expect(control).to_have_attribute('aria-expanded', 'false')
+        return
+    popup = runpy.run_path(str(helper))['open_picker'](control)
+    expect(popup.get_by_role('option')).to_have_count(1)
+    expect(popup.get_by_role('option')).to_have_attribute('value', ':')
+    control.press('Escape')
+
 
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
@@ -931,7 +945,7 @@ def run(args, binary, frontend, attribution, output):
             expect(button).to_be_visible()
             expect(button).to_be_enabled()
             button.click()
-            dialog = page.get_by_role('dialog', name='Execution & approval', exact=True)
+            dialog = page.get_by_role('region', name='Execution & approval', exact=True)
             expect(dialog).to_be_visible()
             return dialog, start
 
@@ -942,11 +956,11 @@ def run(args, binary, frontend, attribution, output):
             expect(dialog.locator('#session-task')).to_have_count(0)
             expect(dialog.locator('#session-project')).to_have_count(0)
             expect(dialog.get_by_text(project['name'], exact=True)).to_be_visible()
-            expect(dialog.locator('#session-workspace')).to_have_value(workspace_id)
+            expect(dialog.locator('#session-workspace')).to_have_attribute('data-picker-value', workspace_id)
             expect(dialog.locator('#session-workspace')).to_be_disabled()
             expect(dialog.get_by_text('The task’s stored binding locates this workspace.', exact=False)).to_be_visible()
-            expect(dialog.locator('#session-connection')).to_have_value('')
-            expect(dialog.locator('#session-connection option')).to_have_count(1)
+            expect(dialog.locator('#session-connection')).to_have_attribute('data-picker-value', '')
+            assert_placeholder_only(dialog.locator('#session-connection'))
             expect(dialog.locator('#session-grant')).to_have_count(0)
             require(not dialog.get_by_test_id('session-scope-review').evaluate('(element) => element.open'))
             open_scope_review(dialog)
@@ -964,17 +978,17 @@ def run(args, binary, frontend, attribution, output):
         # Each explicit configuration is bound to its originating task. Repeat
         # the A/B transition and require a newly delivered read each time.
         for task, expected, sibling in ((tasks[0], t1, b2), (tasks[1], t2_after, b1), (tasks[0], t1, b2)):
-            dialog.get_by_role('button', name='Close', exact=True).click()
+            dialog.get_by_role('button', name='Back', exact=True).click()
             expect(dialog).to_have_count(0)
             page.get_by_role('button', name='Back to tasks', exact=True).click()
             page.get_by_test_id('task-card').filter(has_text=task['goal']).click()
             dialog, read_start = open_execution()
             verify_dialog(dialog, read_start, expected, sibling['receipt']['workspace_id'])
         page.set_viewport_size({'width': 390, 'height': 844})
-        expect(dialog.locator('#session-workspace')).to_have_value(b1['receipt']['workspace_id'])
+        expect(dialog.locator('#session-workspace')).to_have_attribute('data-picker-value', b1['receipt']['workspace_id'])
         dialog.locator('#session-workspace').scroll_into_view_if_needed()
         shot('06-task1-bound-execution-mobile', dialog)
-        dialog.get_by_role('button', name='Close', exact=True).click()
+        dialog.get_by_role('button', name='Back', exact=True).click()
         expect(dialog).to_have_count(0)
         page.set_viewport_size({'width': 1440, 'height': 1100})
         require(db_image(runtime) == dialog_before, 'Dialog reads changed durable rows/events')
@@ -1007,7 +1021,7 @@ def run(args, binary, frontend, attribution, output):
         # poll. Use its existing readonly Refresh before expecting the new card.
         canvas_start = len(report['http'])
         canvas_deadline = time.monotonic() + 15
-        click(page.locator('.appbar'), 'Refresh')
+        click(page.locator('.sidebar'), 'Refresh')
         wait(lambda: confirmed_canvas_snapshot(report['http'], canvas_start, third), lambda value: value is not None,
              seconds=max(0, canvas_deadline - time.monotonic()))
         canvas_remaining = canvas_deadline - time.monotonic()
@@ -1072,7 +1086,7 @@ def run(args, binary, frontend, attribution, output):
         fresh_proof = wait(lambda: confirmed_dialog_task_read(report['http'], recovery_start, third_ready), lambda v: v is not None)
         scope_proof = wait(lambda: confirmed_dialog_scope_reads(report['http'], recovery_start, project['id'], b3['receipt']['workspace_id']), lambda v: v is not None)
         expect(dialog.get_by_test_id('session-task-workspace-entry')).to_have_count(0)
-        expect(dialog.locator('#session-workspace')).to_have_value(b3['receipt']['workspace_id'])
+        expect(dialog.locator('#session-workspace')).to_have_attribute('data-picker-value', b3['receipt']['workspace_id'])
         expect(dialog.locator('#session-workspace')).to_be_disabled()
         expect(dialog.get_by_text('The task’s stored binding locates this workspace.', exact=False)).to_be_visible()
         entry_execution_blocked()  # No named connection, Grant or Session was created.
@@ -1091,7 +1105,7 @@ def run(args, binary, frontend, attribution, output):
                **replay_proof, parent_refresh_recovery=True, same_component_retained=True, fresh_task_read=True,
                fresh_scope_lists=True, locked_own_workspace=True, old_tasks_unchanged=True, old_workspaces_unchanged=True, source_unchanged=True,
                exact_replay_no_rows=True, no_execution_or_grants=True)
-        dialog.get_by_role('button', name='Close', exact=True).click()
+        dialog.get_by_role('button', name='Back', exact=True).click()
         expect(dialog).to_have_count(0)
 
         # Restore exactly the selected Task2/panel/desktop state at the original

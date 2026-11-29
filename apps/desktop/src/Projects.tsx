@@ -1,3 +1,4 @@
+import { Button, Code, Disclosure, DisclosureLabel, Form, Input, Title } from './ui';
 import { useEffect, useRef, useState } from 'react';
 import { api, DaemonError, type ManagedWorkspace, type Project } from './api';
 import { messages, type Language } from './i18n';
@@ -74,68 +75,68 @@ export function Projects({ projects, selectedId, onSelect, refresh, connected, l
     });
   }
   return <section className="projects" aria-labelledby="projects-heading">
-    <h2 id="projects-heading">{t.projects}</h2>
+    <Title order={2} id="projects-heading">{t.projects}</Title>
     {error && <div className="error" role="alert"><strong>{t.error}</strong><p>{error}</p></div>}
-    <details ref={importForm} className="secondary-section">
-        <summary>{t.importProject}</summary>
-        <form className="project-import" onSubmit={importProject}>
+    <Disclosure ref={importForm} className="secondary-section">
+        <DisclosureLabel>{t.importProject}</DisclosureLabel>
+        <Form className="project-import" onSubmit={importProject}>
           <label htmlFor="project-name">{t.projectName}</label>
-          <input id="project-name" disabled={busy} value={name} onChange={event => setName(event.target.value)} maxLength={200} required />
+          <Input id="project-name" disabled={busy} value={name} onChange={event => setName(event.target.value)} maxLength={200} required />
           <label htmlFor="project-path">{t.projectPath}</label>
-          <input id="project-path" disabled={busy} value={path} onChange={event => setPath(event.target.value)} maxLength={4096} required placeholder="/absolute/path" />
+          <Input id="project-path" disabled={busy} value={path} onChange={event => setPath(event.target.value)} maxLength={4096} required placeholder="/absolute/path" />
           <p>{t.importHelp}</p>
-          <button disabled={!connected || busy || !name.trim() || !path.trim()}>{busy ? t.working : t.importProject}</button>
-        </form>
-      </details>
+          <Button disabled={!connected || busy || !name.trim() || !path.trim()}>{busy ? t.working : t.importProject}</Button>
+        </Form>
+      </Disclosure>
     <div className="workspace"><section>
       {!projects.length && <p>{t.noProjects}</p>}
-      <ul className="task-list">{projects.map(project => <li key={project.id}><button disabled={busy} aria-pressed={selectedId === project.id} onClick={() => onSelect(project.id)}><strong>{project.name}</strong><span>{project.archived ? t.archived : t.active}</span></button></li>)}</ul>
+      <ul className="task-list">{projects.map(project => <li key={project.id}><Button className="record-button" disabled={busy} aria-pressed={selectedId === project.id} onClick={() => onSelect(project.id)}><strong>{project.name}</strong><span>{project.archived ? t.archived : t.active}</span></Button></li>)}</ul>
     </section>{selected && <section className="inspector" key={selected.id} aria-label={selected.name}>
-      <h3>{selected.name}</h3>
-      <p>{git ? (git.dirty ? t.dirty : t.clean) : t.directory}{git?.head && <> · <code>{git.head.slice(0, 8)}</code></>}</p>
-      <section aria-labelledby="workspaces-heading"><h3 id="workspaces-heading">{t.isolatedWorkspace}</h3>
-        <button disabled={busy || !connected || workspaceLoad !== 'loaded' || selected.archived || !git?.head || workspaces.some(workspace => workspace.state !== 'ready')} onClick={() => {
+      <Title order={3}>{selected.name}</Title>
+      <p>{git ? (git.dirty ? t.dirty : t.clean) : t.directory}{git?.head && <> · <Code>{git.head.slice(0, 8)}</Code></>}</p>
+      <section aria-labelledby="workspaces-heading"><Title order={3} id="workspaces-heading">{t.isolatedWorkspace}</Title>
+        <Button disabled={busy || !connected || workspaceLoad !== 'loaded' || selected.archived || !git?.head || workspaces.some(workspace => workspace.state !== 'ready')} onClick={() => {
           if (git?.head) void mutate(JSON.stringify(['workspace',selected.id,git.head]), key => api.workspacesCreate(selected, git.head, key), workspace => setWorkspaces(current => [...current, workspace]));
-        }} title={t.workspaceHelp}>{t.createWorkspace}</button>
+        }} title={t.workspaceHelp}>{t.createWorkspace}</Button>
         {(selected.archived || !git?.head) && <p className="hint">{t.workspaceUnavailable}</p>}
         {workspaceLoad === 'loading' && <p role="status">{t.loadingWorkspaces}</p>}
         {workspaceLoad === 'loaded' && !workspaces.length && <p>{t.noWorkspaces}</p>}
         <ul className="workspace-list">{workspaces.map(workspace => <li key={workspace.id}>
           <div>{workspace.state === 'ready' ? t.workspaceReady : workspace.state === 'creating' ? t.workspaceCreating : t.workspaceUnknown}
-            {workspace.base_revision && <> · <code>{workspace.base_revision.slice(0, 8)}</code></>}
+            {workspace.base_revision && <> · <Code>{workspace.base_revision.slice(0, 8)}</Code></>}
           </div>
           {!workspace.identity && <p>{t.unknownRoot}</p>}
-          <details><summary>{copy.workspaceDetails}</summary><dl>
+          <Disclosure><DisclosureLabel>{copy.workspaceDetails}</DisclosureLabel><dl>
             <dt>{t.workspaceId}</dt><dd>{workspace.id}</dd>
-            <dt>{t.workspaceRoot}</dt><dd><code>{workspace.root}</code></dd>
-            <dt>{dataWorkspaceMessages[language].baseRevision}</dt><dd><code>{workspace.base_revision}</code></dd>
-          </dl><p className="hint">{t.noLeaseEvidence}</p></details>
+            <dt>{t.workspaceRoot}</dt><dd><Code>{workspace.root}</Code></dd>
+            <dt>{dataWorkspaceMessages[language].baseRevision}</dt><dd><Code>{workspace.base_revision}</Code></dd>
+          </dl><p className="hint">{t.noLeaseEvidence}</p></Disclosure>
         </li>)}</ul>
       </section>
       <DataWorkspaces key={selected.id} project={selected} connected={connected} language={language} onReady={()=>setDataVersion(value=>value+1)}/>
-      <details className="secondary-section"><summary>{copy.details}</summary>
+      <Disclosure className="secondary-section"><DisclosureLabel>{copy.details}</DisclosureLabel>
         <dl>
-          <dt>{t.root}</dt><dd><code>{selected.identity.canonical_root}</code></dd>
+          <dt>{t.root}</dt><dd><Code>{selected.identity.canonical_root}</Code></dd>
           <dt>{t.projectRevision}</dt><dd>{selected.revision}</dd>
           <dt>{t.observedAt}</dt><dd>{selected.updated_at}</dd>
-          {git && <><dt>{t.head}</dt><dd><code>{git.head}</code></dd></>}
+          {git && <><dt>{t.head}</dt><dd><Code>{git.head}</Code></dd></>}
         </dl>
         <p className="hint">{t.identitySnapshot}</p>
         {git && <p className="hint">{t.workspaceHelp}</p>}
-        <details><summary>{t.reassociate}</summary><form className="reassociate" onSubmit={event => {
+        <Disclosure><DisclosureLabel>{t.reassociate}</DisclosureLabel><Form className="reassociate" onSubmit={event => {
           event.preventDefault();
           if (replacement.trim()) void mutate(JSON.stringify(['reassociate', selected.id, replacement.trim()]), key => api.projectsReassociate(selected, replacement.trim(), key), () => setReplacement(''));
         }}>
           <label htmlFor="replacement-path">{t.reassociatePath}</label>
-          <input id="replacement-path" disabled={busy} value={replacement} onChange={event => setReplacement(event.target.value)} maxLength={4096} required />
+          <Input id="replacement-path" disabled={busy} value={replacement} onChange={event => setReplacement(event.target.value)} maxLength={4096} required />
           <p className="hint">{t.reassociateHelp}</p>
-          <button disabled={busy || !connected || selected.archived || !replacement.trim()}>{t.reassociate}</button>
-        </form></details>
-        <details><summary>{t.archiveProject}</summary>
+          <Button disabled={busy || !connected || selected.archived || !replacement.trim()}>{t.reassociate}</Button>
+        </Form></Disclosure>
+        <Disclosure><DisclosureLabel>{t.archiveProject}</DisclosureLabel>
           <p className="hint">{t.archiveHelp}</p>
-          <button disabled={busy || !connected || selected.archived} onClick={() => void mutate(JSON.stringify(['archive', selected.id]), key => api.projectsArchive(selected, key))}>{t.archiveProject}</button>
-        </details>
-      </details>
+          <Button disabled={busy || !connected || selected.archived} onClick={() => void mutate(JSON.stringify(['archive', selected.id]), key => api.projectsArchive(selected, key))}>{t.archiveProject}</Button>
+        </Disclosure>
+      </Disclosure>
     </section>}</div>
   </section>;
 }

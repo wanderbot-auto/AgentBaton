@@ -32,7 +32,7 @@ import re
 import sys
 
 PLANNING_PATH = Path(__file__).with_name('factory-child-planning-real-ipc.py')
-PLANNING_SHA256 = '2cf813bc87db8e2f8ee5d7006815087117155bddafa56022486b1a2adc14d303'
+PLANNING_SHA256 = '8ff2e9ed74f7e06b28c10ec61796060403f3392e883897fd0ba382f518c3afa0'
 PLANNING_SOURCE = PLANNING_PATH.read_bytes()
 _spec = importlib.util.spec_from_file_location('_child_goal_planning_support', PLANNING_PATH)
 planning = importlib.util.module_from_spec(_spec)
@@ -2044,8 +2044,8 @@ def runtime_driver(args, output, prepared, free, tool_bytes):
         panel=page.get_by_test_id('factory-runtime');expand(panel.locator(':scope > details'))
         form = base.open_factory_disclosure(panel, 'Configure delegation').locator('form')
         advanced = base.open_factory_disclosure(form, 'Advanced delegation settings')
-        planning.fixed_form_control(form,'Existing root Grant','select').select_option(grant['id'])
-        planning.fixed_form_control(form,'Existing connections','select').select_option([cid]);planning.fixed_form_control(form,'Existing workspaces','select').select_option([workspace['id']])
+        planning.choose_fixed_picker(form,'Existing root Grant',grant['id'])
+        planning.choose_fixed_picker(form,'Existing connections',[cid]);planning.choose_fixed_picker(form,'Existing workspaces',[workspace['id']])
         expand(form.locator('details').filter(has=page.get_by_text('Selected inputs / Declared outputs',exact=True)))
         form.get_by_label('Selected inputs',exact=True).fill('input | input.txt | 1024 | '+base.sha(b'fixed input\n'))
         form.get_by_label('Declared outputs',exact=True).fill('\n'.join(a['artifact_id']+' | '+a['relative_path']+' | 4096'for a in outputs))

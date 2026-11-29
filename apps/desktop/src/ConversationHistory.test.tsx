@@ -13,10 +13,9 @@ async function selectExcerpts() {
  fireEvent.click(toggle);
 }
 function latest() {
- const button = screen.getByText(/读取最新历史|Load latest history/, { selector: 'button' });
- const disclosure = button.closest('details');
- if (disclosure && !disclosure.open) fireEvent.click(disclosure.querySelector('summary')!);
- fireEvent.click(button);
+ const summary = screen.getByText(/历史信息|History details/, { selector: 'summary' });
+ if (!summary.closest('details')?.open) fireEvent.click(summary);
+ fireEvent.click(screen.getByRole('button', { name: /读取最新历史|Load latest history/ }));
 }
 const props={conversation:identity,language:'en' as const,connected:true,disabled:false,onSummary:summary};
 it('keeps older browsing and selected excerpts when the actor revision updates',async()=>{

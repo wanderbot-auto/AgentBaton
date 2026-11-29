@@ -1,3 +1,4 @@
+import { Button, Code, Disclosure, DisclosureLabel, Input } from './ui';
 import {useEffect,useRef,useState} from 'react';
 import {DaemonError} from './api';
 import {type NamedConnection} from './session-api';
@@ -35,9 +36,9 @@ function Panel({connection,language,connected,onRefresh,uiState=saved}:Props){
    : { evidence: 'Inspection evidence', receipt: 'Retry receipt', busy: 'An execution is active or awaiting reconciliation.', noStop: 'The previous probe has no stop receipt.', notExecutable: 'The current file is not executable.' };
  const blockedReason = inspection?.value.retry_blocked_reason;
  const blocked = blockedReason === 'WORKSPACE_BUSY' ? copy.busy : blockedReason === 'OUTCOME_UNKNOWN' ? copy.noStop : !inspection?.value.executable_is_executable ? copy.notExecutable : t.blocked;
- return <details><summary>{t.title}</summary>
+ return <Disclosure><DisclosureLabel>{t.title}</DisclosureLabel>
    <section aria-label={`${t.title}: ${connection.name}`}>
-     <button type="button" disabled={!connected || loading} onClick={() => void inspect()}>{pending ? t.reconcile : t.inspect}</button>
+     <Button type="button" disabled={!connected || loading} onClick={() => void inspect()}>{pending ? t.reconcile : t.inspect}</Button>
      {error && <p role="alert">{error}</p>}
      {pending && <p role="status">{receipt && ['prepared', 'running'].includes(receipt.probe_attempt.state) ? t.pending : t.unknown}</p>}
      {fresh && inspection && <>
@@ -46,23 +47,23 @@ function Panel({connection,language,connected,onRefresh,uiState=saved}:Props){
        {!inspection.value.retry_eligible && <p>{blocked}</p>}
        {inspection.value.retry_eligible && <>
          <p>{t.retryHelp}</p>
-         <label><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />{t.confirm}</label>
-         <button type="button" disabled={!ack || !!pending || loading} onClick={() => void retry()}>{t.retry}</button>
+         <label><Input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />{t.confirm}</label>
+         <Button type="button" disabled={!ack || !!pending || loading} onClick={() => void retry()}>{t.retry}</Button>
        </>}
-       <details><summary>{copy.evidence}</summary><dl>
+       <Disclosure><DisclosureLabel>{copy.evidence}</DisclosureLabel><dl>
          <dt>{t.basis}</dt><dd>{inspection.value.retry_basis ? t[inspection.value.retry_basis] : t.none}</dd>
-         <dt>{t.approved}</dt><dd><code>{inspection.value.approved_executable_sha256}</code></dd>
-         <dt>{t.current}</dt><dd><code>{inspection.value.current_executable_sha256 ?? t.none}</code></dd>
+         <dt>{t.approved}</dt><dd><Code>{inspection.value.approved_executable_sha256}</Code></dd>
+         <dt>{t.current}</dt><dd><Code>{inspection.value.current_executable_sha256 ?? t.none}</Code></dd>
          <dt>{t.observed}</dt><dd>{new Date(inspection.value.observed_at_unix_ms).toISOString()}</dd>
          <dt>{t.executable}</dt><dd>{String(inspection.value.executable_is_executable)}</dd>
-         {blockedReason && <><dt>{t.blocked}</dt><dd><code>{blockedReason}</code></dd></>}
-       </dl><p>{t.help}</p><p>{t.noAuth}</p></details>
+         {blockedReason && <><dt>{t.blocked}</dt><dd><Code>{blockedReason}</Code></dd></>}
+       </dl><p>{t.help}</p><p>{t.noAuth}</p></Disclosure>
      </>}
-     {receipt && <details><summary>{copy.receipt} · {t.state}: {receipt.probe_attempt.state}</summary>
-       <p>{t.attempt} · <code>{receipt.probe_attempt.id}</code></p>
+     {receipt && <Disclosure><DisclosureLabel>{copy.receipt} · {t.state}: {receipt.probe_attempt.state}</DisclosureLabel>
+       <p>{t.attempt} · <Code>{receipt.probe_attempt.id}</Code></p>
        <p>{t.reaped}: {String(receipt.probe_attempt.process_reaped)} · {t.notStarted}: {String(receipt.probe_attempt.not_started)}</p>
        {receipt.probe_attempt.version_evidence && <p>{t.historical}: {receipt.probe_attempt.version_evidence.version_line ?? receipt.probe_attempt.version_evidence.state}</p>}
-     </details>}
+     </Disclosure>}
    </section>
- </details>;
+ </Disclosure>;
 }

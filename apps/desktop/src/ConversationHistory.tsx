@@ -1,3 +1,4 @@
+import { Button, Code, Disclosure, DisclosureLabel, Input } from './ui';
 import { useEffect,useRef,useState } from 'react';
 import type { JournalEvent } from './api';
 import type { Conversation } from './conversation-api';
@@ -48,12 +49,12 @@ function ConversationHistoryPanel({conversation,language,connected,disabled,onSu
  const groups = groupTranscript(excerpts, conversationEventText, 'conversation.message_queued');
  return <section aria-label={t.title} aria-busy={loading}>
   <div className="conversation-tools">
-    {page?.next_cursor && <button type="button" disabled={!connected||loading} onClick={() => void read(page.next_cursor)}>{page.scan_limited||page.byte_limited?t.next:t.older}</button>}
-    {(error || !!page && conversation.revision > page.snapshot_revision) && <button type="button" disabled={!connected||loading} onClick={() => void read(null)}>{t.latest}</button>}
-    {!!excerpts.length && <button type="button" aria-pressed={selecting} disabled={disabled} onClick={() => setSelecting(value => !value)}>{zh ? '选摘消息' : 'Select excerpts'}</button>}
+    {page?.next_cursor && <Button type="button" disabled={!connected||loading} onClick={() => void read(page.next_cursor)}>{page.scan_limited||page.byte_limited?t.next:t.older}</Button>}
+    {(error || !!page && conversation.revision > page.snapshot_revision) && <Button type="button" disabled={!connected||loading} onClick={() => void read(null)}>{t.latest}</Button>}
+    {!!excerpts.length && <Button type="button" aria-pressed={selecting} disabled={disabled} onClick={() => setSelecting(value => !value)}>{zh ? '选摘消息' : 'Select excerpts'}</Button>}
   </div>
   {!connected && <p>{t.disconnected}</p>}{loading && <p role="status">{t.loading}</p>}
-  {error && <div role="alert"><p>{t.error}</p><button type="button" disabled={!connected||loading} onClick={() => void read(failedCursor.current)}>{t.retry}</button></div>}
+  {error && <div role="alert"><p>{t.error}</p><Button type="button" disabled={!connected||loading} onClick={() => void read(failedCursor.current)}>{t.retry}</Button></div>}
   {page && conversation.revision > page.snapshot_revision && <p role="status">{t.updated}</p>}
   {replacement && <p role="status">{t.replaced}</p>}{page?.coverage==='gap' && <p role="status">{t.gap}</p>}
   {page && !excerpts.length && <p>{t.empty}</p>}
@@ -62,25 +63,25 @@ function ConversationHistoryPanel({conversation,language,connected,disabled,onSu
     const role = user ? t.user : t.agent;
     return <li key={first.event_id}>
       <header><strong>{role}</strong>{!Number.isNaN(+date) && <time dateTime={first.occurred_at}>{time.format(date)}</time>}</header>
-      {selecting ? parts.map(event => <label key={event.event_id}><input type="checkbox" checked={selected.has(event.event_id)} disabled={disabled} onChange={e => choose(event,e.target.checked)}/>{role}: {conversationEventText(event)}</label>) : <p>{text}</p>}
-      <details><summary>{zh ? '消息详情' : 'Message details'}</summary>
-        {parts.map(event => <div key={event.event_id}><small>{event.occurred_at} · <code>{event.event_id}</code></small><pre>{conversationEventText(event)}</pre></div>)}
-      </details>
+      {selecting ? parts.map(event => <label key={event.event_id}><Input type="checkbox" checked={selected.has(event.event_id)} disabled={disabled} onChange={e => choose(event,e.target.checked)}/>{role}: {conversationEventText(event)}</label>) : <p>{text}</p>}
+      <Disclosure><DisclosureLabel>{zh ? '消息详情' : 'Message details'}</DisclosureLabel>
+        {parts.map(event => <div key={event.event_id}><small>{event.occurred_at} · <Code>{event.event_id}</Code></small><pre>{conversationEventText(event)}</pre></div>)}
+      </Disclosure>
     </li>;
   })}</ol>
   {selecting && <div className="conversation-tools">
-    {selection.length > 0 && <details open><summary>{t.selected} ({selection.length})</summary><ol>{selection.map(excerpt =>
-      <li key={excerpt.id}><p>{excerpt.text}</p><button type="button" disabled={disabled} aria-label={`${t.remove} #${excerpt.sequence}`} onClick={() => {
+    {selection.length > 0 && <Disclosure open><DisclosureLabel>{t.selected} ({selection.length})</DisclosureLabel><ol>{selection.map(excerpt =>
+      <li key={excerpt.id}><p>{excerpt.text}</p><Button type="button" disabled={disabled} aria-label={`${t.remove} #${excerpt.sequence}`} onClick={() => {
         setSelected(old => {const next = new Map(old);next.delete(excerpt.id);return next;});setSelectionError(false);
-      }}>{t.remove}</button></li>)}</ol></details>}
+      }}>{t.remove}</Button></li>)}</ol></Disclosure>}
     {selectionError && <p role="alert">{t.selectionLimit}</p>}
-    <button type="button" disabled={disabled||!selection.length} onClick={() => onSummary(selectionText,conversation.project_id)}>{t.use}</button>
+    <Button type="button" disabled={disabled||!selection.length} onClick={() => onSummary(selectionText,conversation.project_id)}>{t.use}</Button>
   </div>}
-  <details><summary>{zh ? '历史信息' : 'History details'}</summary>
-    <p>{t.partial}</p><p>{t.source} · <code>{conversation.id}</code></p>
+  <Disclosure><DisclosureLabel>{zh ? '历史信息' : 'History details'}</DisclosureLabel>
+    <p>{t.partial}</p><p>{t.source} · <Code>{conversation.id}</Code></p>
     {page?.coverage === 'complete' && <p>{t.end}</p>}
     {(page?.scan_limited||page?.byte_limited) && <p>{t.limited}</p>}
-    {!error && (!page || conversation.revision <= page.snapshot_revision) && <button type="button" disabled={!connected||loading} onClick={() => void read(null)}>{t.latest}</button>}
-  </details>
+    {!error && (!page || conversation.revision <= page.snapshot_revision) && <Button type="button" disabled={!connected||loading} onClick={() => void read(null)}>{t.latest}</Button>}
+  </Disclosure>
  </section>;
 }

@@ -22,6 +22,8 @@ import uuid
 
 from playwright.sync_api import expect, sync_playwright
 
+from mantine_picker import choose_picker_option
+
 
 ROOT = Path(__file__).resolve().parents[3]
 VIEWPORT = {"width": 1440, "height": 920}
@@ -284,6 +286,11 @@ class Capture:
     def button(self, name, root=None):
         return (root or self.page).get_by_role("button", name=name, exact=True)
 
+    def route(self, name):
+        panel = self.page.get_by_role("region", name=name, exact=True) if self.stage == "after" else self.page.get_by_role("dialog")
+        expect(panel).to_be_visible()
+        return panel
+
     def shot(self, name):
         image = self.output / f"{name}.png"
         self.page.screenshot(path=image, animations="disabled")
@@ -335,7 +342,17 @@ class Capture:
         self.shot("narrow")
 
     def empty(self):
-        self.button("KiteOps · 运营支持交接").first.click()
+        name = "KiteOps · 运营支持交接"
+        if self.stage == "after":
+            self.button("项目与工作区").click()
+            projects = self.route("项目与工作区")
+            record = projects.get_by_role("button", name=re.compile("^" + re.escape(name)))
+            record.click()
+            expect(record).to_have_attribute("aria-pressed", "true")
+            self.button("任务").click()
+            expect(self.page.get_by_role("heading", name=name, exact=True)).to_be_visible()
+        else:
+            self.button(name).first.click()
         expect(self.page.get_by_test_id("task-card")).to_have_count(0)
         if self.stage == "after":
             expect(self.page.get_by_text("这个项目还没有任务。", exact=True)).to_be_visible()
@@ -352,8 +369,7 @@ class Capture:
             expect(thread.get_by_text(goal, exact=True)).to_have_count(1)
         self.shot("draft")
         configure.first.click()
-        box = self.page.get_by_role("dialog")
-        expect(box).to_be_visible()
+        box = self.route("执行与授权")
         if self.stage == "after":
             folded = box.locator('[data-testid="session-scope-review"]')
             expect(folded.locator("summary")).to_be_visible()
@@ -381,7 +397,7 @@ class Capture:
     def unknown(self):
         thread = self.task("restart")
         if self.stage == "after":
-            expect(thread.locator(".thread-heading").get_by_text("结果未知", exact=True)).to_be_visible()
+            expect(thread.locator(".task-state").get_by_text("结果未知", exact=True)).to_be_visible()
             expect(thread.get_by_text("我会模拟此次等待中的 daemon 重启。", exact=True)).to_be_visible()
             expect(self.page.get_by_test_id("goal-input")).to_have_count(0)
             recovery = self.button("核对会话结果", thread)
@@ -394,7 +410,7 @@ class Capture:
     def review(self):
         thread = self.task("latency")
         if self.stage == "after":
-            expect(thread.locator(".thread-heading").get_by_text("待验收", exact=True)).to_be_visible()
+            expect(thread.locator(".task-state").get_by_text("待验收", exact=True)).to_be_visible()
             expect(thread.get_by_text(re.compile("候选结果.*验收|执行授权已过期。仍可查看候选产物。"))).to_be_visible()
             expect(thread.get_by_text("reports/portal-latency.md", exact=True)).to_be_visible()
             button = self.button("审阅结果", thread)
@@ -419,7 +435,7 @@ class Capture:
     def blocked(self):
         thread = self.task("attribution")
         if self.stage == "after":
-            expect(thread.locator(".thread-heading").get_by_text("已阻塞", exact=True)).to_be_visible()
+            expect(thread.locator(".task-state").get_by_text("已阻塞", exact=True)).to_be_visible()
             expect(self.button("查看证据", thread)).to_be_visible()
         self.shot("goal-blocked")
 
@@ -458,11 +474,12 @@ class Capture:
         self.button("快捷对话").click()
         self.shot("quick-chat")
         self.page.get_by_role("button", name=re.compile("^(新建)?独立( Agent )?对话$")).first.click()
-        box = self.page.get_by_role("dialog")
-        expect(box).to_be_visible()
+        box = self.route("独立 Agent 对话")
         self.shot("standalone")
-        choice = box.get_by_role("combobox", name="选定对话")
-        if choice.count():
+        choice = box.get_by_role("combobox", name="选定对话", exact=True)
+        if self.stage == "after":
+            choose_picker_option(choice, self.manifest["conversations"]["thread-7"])
+        elif choice.count():
             choice.select_option(self.manifest["conversations"]["thread-7"])
         else:
             box.get_by_role("button", name=re.compile("KiteOps 值班交接｜发货 QA 完整复盘")).click()
@@ -483,7 +500,8 @@ class Capture:
         status = "后台未连接" if self.stage == "after" else "本地后台不可用"
         self.offline["value"] = True
         self.button("刷新").first.click()
-        expect(self.page.locator(".appbar").get_by_text(status, exact=True)).to_be_visible()
+        status_area = "#connection-status" if self.stage == "after" else ".appbar"
+        expect(self.page.locator(status_area).get_by_text(status, exact=True)).to_be_visible()
         retry = self.button("重试连接")
         expect(retry).to_be_enabled()
         if self.stage == "after":
@@ -498,7 +516,8 @@ class Capture:
 
     def cold_offline(self):
         label = "后台未连接" if self.stage == "after" else "本地后台不可用"
-        expect(self.page.locator(".appbar").get_by_text(label, exact=True)).to_be_visible()
+        status_area = "#connection-status" if self.stage == "after" else ".appbar"
+        expect(self.page.locator(status_area).get_by_text(label, exact=True)).to_be_visible()
         if self.stage == "after":
             expect(self.page.locator(".canvas-empty")).to_have_count(0)
             expect(self.page.get_by_test_id("goal-input")).to_have_count(0)
@@ -509,29 +528,34 @@ class Capture:
         expect(self.page.get_by_text(re.compile("Legacy ACP")).filter(visible=True).first).to_be_visible()
         self.shot("capabilities")
         if self.stage == "after":
-            self.button("Skill").click()
+            skills = self.button("Skills")
+            skills.click()
+            expect(skills).to_have_attribute("aria-pressed", "true")
             self.shot("skills")
-            self.button("MCP").click()
+            mcp = self.button("MCP")
+            mcp.click()
+            expect(mcp).to_have_attribute("aria-pressed", "true")
             self.shot("mcp")
 
     def settings(self):
         self.button("设置").click()
-        dialog = self.page.get_by_role("dialog")
-        expect(dialog).to_be_visible()
+        panel = self.route("设置")
         if self.stage == "after":
-            expect(self.button("常规", dialog)).to_have_attribute("aria-pressed", "true")
-            expect(dialog.get_by_text("语言", exact=True)).to_be_visible()
+            expect(panel.get_by_role("tab", name="常规", exact=True)).to_have_attribute("aria-selected", "true")
+            expect(panel.get_by_role("combobox", name="语言", exact=True)).to_be_visible()
+            expect(panel.get_by_role("combobox", name="外观", exact=True)).to_be_visible()
         self.shot("settings")
         if self.stage == "after":
-            self.button("主机", dialog).click()
+            hosts = panel.get_by_role("tab", name="远程主机", exact=True)
+            hosts.click()
+            expect(hosts).to_have_attribute("aria-selected", "true")
             self.shot("hosts")
 
     def projects(self):
         self.button("项目与工作区").first.click()
-        dialog = self.page.get_by_role("dialog")
-        expect(dialog).to_be_visible()
+        panel = self.route("项目与工作区")
         if self.stage == "after":
-            expect(dialog.get_by_text("项目目录", exact=True)).to_be_hidden()
+            expect(panel.get_by_text("项目目录", exact=True)).to_be_hidden()
         self.shot("projects")
 
     def scenario(self, name, action, **kwargs):
@@ -567,7 +591,7 @@ class Capture:
 
 COMPARISONS = {
     "home": ("首页", "两列任务卡片保留标题和状态，删去每卡重复的目标记录与未派发文案。"),
-    "compact-zh": ("900 像素窗口", "侧栏收起后仍为两列，快捷键提示移入对应按钮。"),
+    "compact-zh": ("900 像素窗口", "窄图标侧栏旁保留两列任务，快捷键提示移入对应按钮。"),
     "long-title-en": ("中英文混排长标题", "完整目标在详情可读，长标题不撑宽窗口。"),
     "narrow": ("390 像素窗口", "窄窗口切换单列，任务入口和状态可见。"),
     "empty": ("空项目", "首屏解释当前项目没有任务，创建入口保留在输入框。"),
@@ -588,7 +612,7 @@ COMPARISONS = {
     "cold-disconnected": ("启动时断连", "首屏显示重试，错误详情折叠，避免误报空项目。"),
     "projects": ("项目", "先列出现有项目和状态，导入时再显示表单。"),
     "capabilities": ("能力", "连接、Skill 和 MCP 各有入口，页首只看选择的类别。"),
-    "settings": ("设置", "常规设置先显示语言、外观和后台状态。"),
+    "settings": ("设置", "常规设置显示语言和外观。后台与登录、远程主机和诊断各有标签页。"),
 }
 
 

@@ -1,3 +1,4 @@
+import { choosePickerOption } from './test-picker';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -82,7 +83,7 @@ it('creates, previews and revises accepted-task experience from the normal task 
   const candidate = editor();
   expect(candidate.getByRole('combobox', { name: 'Candidate type' })).toHaveFocus();
   expect(candidate.getByRole('textbox', { name: 'Summary' })).toHaveValue(accepted.goal);
-  await userEvent.selectOptions(candidate.getByRole('combobox'), 'template');
+  await choosePickerOption(userEvent, candidate.getByRole('combobox'), 'template');
   const content = candidate.getByRole<HTMLTextAreaElement>('textbox', { name: 'Reusable content' });
   expect(content.value).toContain('Acceptance checks');
   fireEvent.change(content, { target: { value: 'x'.repeat(4001) } });
@@ -134,7 +135,7 @@ it('removes the candidate when refresh can no longer verify its acceptance refer
   expect(editor().getByText('acceptance:atlas')).toBeVisible();
   tasks = [{ ...accepted, acceptance_ref: null }];
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-  await screen.findByText('Background disconnected');
+  await screen.findByRole('button', { name: 'Retry connection' });
   await userEvent.click(screen.getByText('Connection evidence'));
   expect(screen.getByText('Invalid accepted Task projection')).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Experience candidate' })).toBeNull();
@@ -168,9 +169,9 @@ it('clears a draft on a project selector change while retaining the existing tas
   fireEvent.change(editor().getByLabelText('Summary'), { target: { value: 'Private Atlas draft' } });
   previewCandidate();
   await userEvent.click(screen.getByRole('button', { name: 'Projects & workspaces' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Projects & workspaces' }));
+  const dialog = within(screen.getByRole('region', { name: 'Projects & workspaces' }));
   await userEvent.click(dialog.getByRole('button', { name: /Boreal/i }));
-  await userEvent.click(dialog.getByRole('button', { name: 'Close' }));
+  await userEvent.click(dialog.getByRole('button', { name: 'Back' }));
   expect(screen.getByRole('heading', { name: accepted.goal })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Experience candidate' })).toBeNull();
 
