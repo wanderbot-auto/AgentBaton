@@ -81,6 +81,21 @@ class CollabTests(unittest.TestCase):
         self.assertEqual((b / 'a/file').read_text(), 'base\n')
         self.cli('scope', cwd=a)
 
+    def test_local_integration_base_keeps_scope_without_a_remote_branch(self):
+        self.git('switch', '-c', 'local-development')
+        (self.repo / 'b/file').write_text('locally integrated\n')
+        self.git('commit', '-am', 'local integration fixture')
+        baseline = self.git('rev-parse', 'HEAD')
+        self.cli('new', 'vague-base', 'local-development', 'a', expected=2)
+
+        self.cli('new', 'local-task', 'refs/heads/local-development', 'a')
+        task = self.repo / 'artifacts/collab-worktrees/local-task'
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=task), baseline)
+        self.assertEqual((task / 'b/file').read_text(), 'locally integrated\n')
+        (task / 'a/file').write_text('local task\n')
+        self.cli('scope', cwd=task)
+        self.cli('new', 'local-overlap', 'refs/heads/local-development', 'a/file', expected=2)
+
     def test_parent_overlap_and_invalid_paths(self):
         self.task('a', 'a/file')
         self.cli('new', 'parent', 'origin/main', 'a', expected=2)

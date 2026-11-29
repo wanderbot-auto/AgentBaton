@@ -1,0 +1,15 @@
+{
+  "branch": "collab/local-development",
+  "main_baseline": "3a4da362bf3355effa2e1765dea2eb4c2c00552a",
+  "ipc_candidate": "8bf05dcff73d9610ab61505a7e97ab050e02a007",
+  "local_merge": "96c99be0ac6d59422a0f4455fe3bfa4a93a85058",
+  "local_merge_tree": "1fa26c510f80a3b256130379ec6c886e0f6bc76d",
+  "environment": "macOS Darwin arm64 with an isolated collaboration runtime",
+  "verification": [
+    {"command": "scripts/collab.sh preview <main_baseline> <ipc_candidate>", "result": "clean; merged tree exactly equals the IPC candidate tree"},
+    {"command": "python3 -m unittest tests.infrastructure.test_collab", "result": "13 passed"},
+    {"command": "cargo fmt --all -- --check", "result": "passed"},
+    {"command": "cargo test --locked --offline -p agentbaton-core --test task_transport --test task_history --test task_message_resolution", "result": "6 passed"}
+  ],
+  "hosted_validation": "Deferred to the fixed stable commit requested by the owner. This local integration did not push or run hosted workflows."
+}

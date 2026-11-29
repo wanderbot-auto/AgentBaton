@@ -7,7 +7,7 @@ die() { printf 'collab: %s\n' "$*" >&2; exit 2; }
 usage() {
   cat <<'USAGE'
 Usage (run from the repository or a task worktree):
-  collab.sh new ID origin/BASE PATH...  create collab/ID and reserve literal paths
+  collab.sh new ID BASE PATH...         create collab/ID and reserve literal paths
   collab.sh list                       list worktrees and active reservations
   collab.sh scope                      check committed and local edits against this task's paths
   collab.sh preview BASE [HEAD]         simulate merging two committed refs
@@ -15,7 +15,8 @@ Usage (run from the repository or a task worktree):
   collab.sh rebase --private            rebase a clean, unpublished, unshared task
   collab.sh finish --merged|--handoff   release paths after merge or documented handoff
 
-Fetch the intended base before new, scope, preview or rebase. No command pushes.
+For new, use origin/BRANCH or the explicit local ref refs/heads/BRANCH.
+Refresh a remote base before using it. No command pushes.
 USAGE
 }
 [[ ${1:-} == -h || ${1:-} == --help || $# == 0 ]] && { usage; exit 0; }
@@ -31,9 +32,14 @@ trees="$root/artifacts/collab-worktrees"
 
 commit() { git rev-parse --verify --end-of-options "$1^{commit}"; }
 base_commit() {
-  [[ "$1" == origin/* ]] && git check-ref-format "refs/remotes/$1" ||
-    die 'base must be an explicit origin/<branch>'
-  commit "refs/remotes/$1"
+  local ref
+  case "$1" in
+    origin/*) ref="refs/remotes/$1" ;;
+    refs/heads/*) ref="$1" ;;
+    *) die 'base must be origin/<branch> or refs/heads/<branch>' ;;
+  esac
+  git check-ref-format "$ref" || die 'invalid base branch ref'
+  commit "$ref"
 }
 take_lock() {
   mkdir -p "$active" "$state/closed"
@@ -71,7 +77,7 @@ within() { [[ "$1" == "$2" || "$1" == "$2/"* ]]; }
 
 case "$cmd" in
   new)
-    [[ $# -ge 3 ]] || die 'new requires ID, origin/BASE and one or more paths'
+    [[ $# -ge 3 ]] || die 'new requires ID, BASE and one or more paths'
     id=$1; base=$2; shift 2
     [[ "$id" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die 'use a lowercase task ID with letters, digits and hyphens'
     for path in "$@"; do
@@ -82,7 +88,7 @@ case "$cmd" in
       [[ "$key" != .git && "$key" != .git/* && "$key" != artifacts && "$key" != artifacts/* ]] ||
         die "path is reserved for repository metadata or local artifacts: $path"
     done
-    tip=$(base_commit "$base") || die "cannot resolve $base; fetch the intended branch first"
+    tip=$(base_commit "$base") || die "cannot resolve base $base"
     take_lock
     [[ ! -e "$active/$id" && ! -e "$state/closed/$id" && ! -e "$trees/$id" && ! -L "$trees/$id" ]] ||
       die "task ID or worktree already exists: $id"
