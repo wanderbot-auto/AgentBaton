@@ -151,6 +151,7 @@ summary.mantine-UnstyledButton-root { display: list-item; }
   overflow-x: auto;
   scrollbar-width: thin;
 }
+.thread-tabs { position: sticky; inset-block-start: 0; z-index: 1; background: var(--canvas); }
 .filter-row button {
   position: relative;
   flex: none;
@@ -172,18 +173,29 @@ summary.mantine-UnstyledButton-root { display: list-item; }
 .task-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-16); }
 .task-card {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto 1fr;
   gap: var(--space-8);
   text-align: left;
   min-width: 0;
-  min-height: 132px;
+  min-height: 136px;
+  align-content: start;
   padding: var(--space-24);
   background: var(--canvas);
   border: 1px solid var(--line);
   border-radius: var(--mantine-radius-sm);
 }
 .task-card:hover, .nav-item:hover, .new-button:hover, .text-button:hover { background: var(--soft); }
-.task-card h2 { overflow-wrap: anywhere; }
+.task-card h2, .card-progress {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.card-observation { min-inline-size: 0; }
+.card-progress { margin-block: var(--space-4) 0; color: var(--body); }
+.task-card .card-footer { align-self: end; margin: 0; }
+.task-card .task-state { font-weight: 500; }
 .task-state { display: inline-flex; gap: var(--space-8); align-items: center; color: var(--muted); font-weight: 400; font-size: var(--fs-meta); }
 .state-running, .state-ready { color: var(--accent); }
 .state-outcome_unknown, .state-cancel_requested, .state-awaiting_approval { color: var(--warning); }
@@ -235,6 +247,10 @@ summary.mantine-UnstyledButton-root { display: list-item; }
 .user-message { border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); padding: var(--space-16); }
 .agent-message { padding-block: var(--space-8); }
 .conversation article p { margin: 0; }
+.task-message-log { display: grid; gap: var(--space-16); min-width: 0; }
+.conversation .message-observation { margin-block-start: var(--space-4); color: var(--muted); }
+.task-thread, .task-grid, .task-thread [role="tabpanel"]:not([hidden]) { animation: canvas-enter 170ms ease-out; }
+@keyframes canvas-enter { from { opacity: .8; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 .recovery-banner {
   display: flex;
   flex-wrap: wrap;
@@ -268,6 +284,7 @@ summary.mantine-UnstyledButton-root { display: list-item; }
   .sidebar { padding-inline: 2px; }
   .sidebar :is(.new-button, .nav-item, .task-notifications-trigger) { min-height: var(--control); }
   .page-heading { margin-bottom: var(--space-16); }
+  .filter-row { flex-wrap: wrap; column-gap: var(--space-12); row-gap: 0; }
   .task-grid { grid-template-columns: minmax(0, 1fr); }
   .task-card { min-height: 108px; padding: var(--space-16); }
   .composer-project .mantine-Select-input { max-width: 100%; }
@@ -357,7 +374,6 @@ summary.mantine-UnstyledButton-root { display: list-item; }
 }
 
 /* Folded evidence and compact engineering summaries. */
-.task-card { min-height: 112px; align-content: start; }
 .task-card h2, .thread-heading h1, .page-heading h1 { overflow-wrap: anywhere; }
 .task-card .card-footer { justify-content: flex-start; flex-wrap: wrap; gap: 4px 12px; }
 .task-card .card-footer > span { min-width: 0; overflow-wrap: anywhere; }

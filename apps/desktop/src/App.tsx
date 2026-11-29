@@ -1,6 +1,6 @@
 import { Alert, AppShell, Tabs } from '@mantine/core';
-import { Button, Code, Disclosure, DisclosureLabel, Form, Input, Select, SelectOption, Textarea, Title } from './ui';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button, Code, Disclosure, DisclosureLabel, Input, Select, SelectOption, Textarea, Title } from './ui';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, DaemonError, acknowledgeTaskMessage, resolveTaskMessage, taskAllowsExecution, type JournalEvent, type Task, type Project, type TaskMessageReceipt, type PendingTaskMessage } from './api';
 import { initialLanguage, messages, type Language } from './i18n';
 import { canvasMessages } from './canvas-i18n';
@@ -8,7 +8,7 @@ import { Projects } from './Projects';
 import { TaskCodeWorkspace } from './TaskCodeWorkspace';
 import { TaskExperienceProposal } from './TaskExperienceProposal';
 import {RecoveryBanner,useRecoveryCenter} from './RecoveryCenter';
-import { ManagedSessions, sessionEventText } from './ManagedSessions';
+import { ManagedSessions } from './ManagedSessions';
 import { sessionApi, type ManagedSession, type NamedConnection } from './session-api';
 import { sessionMessages } from './session-i18n';
 import { useInlineNavigation, type InlinePage } from './useInlineNavigation';
@@ -30,7 +30,10 @@ import { FactoryRuntime } from './FactoryRuntime';
 import { Icon, type IconName } from './Icons';
 import { earlierEventWindow, type WindowReplacement } from './event-window';
 import { TaskNotifications } from './TaskNotifications';
-import { groupTranscript, taskMessageText, useTaskThreadHistory } from './task-thread-history';
+import { TaskComposer, TaskDrafts } from './TaskComposer';
+import { TaskTranscript, type SendFeedback } from './TaskTranscript';
+import { indexTaskActivity, TaskCard, taskCardProgress } from './TaskCanvas';
+import { changedProjections, mergeProjections, reconcileProjections, validEventDelta } from './task-live';
 import { goalGraphApi } from './goal-graph-api';
 import { graphDetailsShape, graphSummaryMeetsFloor, graphSummaryShape } from './goal-graph-guards';
 import { goalExecutionApi, goalRunShape } from './goal-execution-api';
@@ -77,12 +80,20 @@ export function App() {
   const [detailsTaskId,setDetailsTaskId]=useState<string>();
   const [filter, setFilter] = useState<Filter>('all');
   const [tab, setTab] = useState<Tab>('conversation');
+  const focusNextTab = useRef(false);
   const [query, setQuery] = useState('');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [taskSnapshotLimited, setTaskSnapshotLimited] = useState(false);
   const [taskPageCursor, setTaskPageCursor] = useState<string | null>(null);
   const loadedOlderTasks = useRef(false);
   const snapshotSequence = useRef<number | null>(null);
+  const liveCursor = useRef<number | null>(null);
+  const liveRead = useRef(false);
+  const journalTail = useRef(0);
+  const readsNeedReconciliation = useRef(false);
+  const [journalGeneration, setJournalGeneration] = useState(0);
+  const [goalEventSequence, setGoalEventSequence] = useState(0);
+  const currentTasks = useRef(tasks); currentTasks.current = tasks;
   const latestTaskIds = useRef(new Set<string>());
   const [loadingTaskPage, setLoadingTaskPage] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -90,6 +101,11 @@ export function App() {
   const [sessions, setSessions] = useState<ManagedSession[]>([]);
   const [projectId, setProjectId] = useState('');
   const [events, setEvents] = useState<JournalEvent[]>([]);
+  const journalEvents = useRef(events);
+  const commitEvents = useCallback((next: JournalEvent[]) => {
+    journalEvents.current = next;
+    setEvents(next);
+  }, []);
   const [earliestCursor, setEarliestCursor] = useState(0);
   const [nextEventCursor, setNextEventCursor] = useState(0);
   const [eventPageMore, setEventPageMore] = useState(false);
@@ -110,7 +126,13 @@ export function App() {
   const [sendBusy,setSendBusy]=useState(false);
   const sendBusyRef=useRef(false);
   const changeSendBusy=useCallback((value:boolean)=>{sendBusyRef.current=value;setSendBusy(value);},[]);
-  const [goal, setGoal] = useState('');
+  const [drafts] = useState(() => new TaskDrafts());
+  const [sendError, setSendError] = useState<{ taskId: string; text: string }>();
+  const [sendFeedback, setSendFeedback] = useState<SendFeedback[]>([]);
+  const [threadRefresh, setThreadRefresh] = useState<{ taskId: string; version: number }>();
+  const observedMessages = useCallback((keys: string[]) => {
+    setSendFeedback(current => current.filter(message => !keys.includes(message.key)));
+  }, []);
   const [quickSummary, setQuickSummary] = useState('');
   const [quickSummaryProject,setQuickSummaryProject] = useState<string|undefined>(undefined);
   const [conversionSummary, setConversionSummary] = useState('');
@@ -133,6 +155,9 @@ export function App() {
   const taskTitle = useRef<HTMLHeadingElement>(null);
   const [taskOpenRequest, setTaskOpenRequest] = useState(0);
   const returningTask = useRef<string | undefined>(undefined);
+  const workspaceScroll = useRef(0);
+  const tabScroll = useRef(new Map<Tab, number>());
+  const restoreTab = useRef<Tab | null>(null);
   const selected = tasks.find(task => task.id === selectedId);
   const visibleTaskId = selected?.id;
   const closeTask = useCallback(() => {
@@ -147,11 +172,30 @@ export function App() {
       const cards = scrollRef.current?.querySelectorAll<HTMLButtonElement>('.task-card');
       const card = Array.from(cards ?? []).find(item => item.dataset.taskId === returningTask.current);
       returningTask.current = undefined;
-      card?.focus();
+      if (scrollRef.current) scrollRef.current.scrollTop = workspaceScroll.current;
+      if (card) card.focus({ preventScroll: true });
+      else scrollRef.current?.focus({ preventScroll: true });
     }
   }, [visibleTaskId, taskOpenRequest, scrollRef]);
+  useLayoutEffect(() => {
+    if (page || restoreTab.current !== tab || !scrollRef.current) return;
+    restoreTab.current = null;
+    scrollRef.current.scrollTop = tabScroll.current.get(tab) ?? 0;
+    if (focusNextTab.current) {
+      focusNextTab.current = false;
+      document.getElementById('tab-' + tab)?.focus({ preventScroll: true });
+    }
+  }, [tab, page, scrollRef]);
+  function changeTaskTab(next: Tab) {
+    if (next !== tab) {
+      tabScroll.current.set(tab, scrollRef.current?.scrollTop ?? 0);
+      restoreTab.current = next;
+      setTab(next);
+    }
+    if (next === 'details') setDetailsTaskId(selectedId);
+  }
   useEffect(()=>{setTaskIntent(null);setDetailsTaskId(undefined);setConfirmDiscard(undefined);},[selectedId]);
-  const selectedSessions = sessions.filter(session => session.task_id === selectedId);
+  const selectedSessions = useMemo(() => sessions.filter(session => session.task_id === selectedId), [sessions, selectedId]);
   const readySessions=selectedSessions.filter(session=>session.state==='ready'&&session.project_id===selected?.project_id);
   const readySession=!messageRecoveryUnavailable&&selected&&taskAllowsExecution(selected)&&readySessions.length===1?readySessions[0]:undefined;
   const uncertainTaskSend = selectedSessions.some(session => uncertainSessions.has(session.id));
@@ -162,23 +206,25 @@ export function App() {
   const currentTask=useRef(selected);currentTask.current=selected;
   const currentSessions=useRef(sessions);currentSessions.current=sessions;
   const currentStatus=useRef(status);currentStatus.current=status;
-  const currentGoal=useRef(goal);currentGoal.current=goal;
   const stateText = (state: string) => Object.hasOwn(c.phases, state) ? c.phases[state as keyof typeof c.phases]
     : Object.hasOwn(t, state) ? t[state as keyof typeof t] : t.unknown;
-  const connectionById = new Map(connections.map(record => [record.id, record]));
-  const projectById = new Map(projects.map(project => [project.id, project]));
-  const sessionByTask = new Map<string, ManagedSession>();
-  const outcomesUnknown = new Set<string>();
-  for (const session of sessions) {
-    if (session.state === 'outcome_unknown' || session.turn_state === 'outcome_unknown') outcomesUnknown.add(session.task_id);
-    const prior = sessionByTask.get(session.task_id);
-    if (!prior || session.updated_at > prior.updated_at) sessionByTask.set(session.task_id, session);
-  }
-  const observedState = (task: Task) => task.state === 'running' && outcomesUnknown.has(task.id) ? 'outcome_unknown' : task.state;
+  const connectionById = useMemo(() => new Map(connections.map(record => [record.id, record])), [connections]);
+  const projectById = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects]);
+  const { sessionByTask, taskBySession, outcomesUnknown } = useMemo(() => {
+    const sessionByTask = new Map<string, ManagedSession>(), taskBySession = new Map<string, string>();
+    const outcomesUnknown = new Set<string>();
+    for (const session of sessions) {
+      taskBySession.set(session.id, session.task_id);
+      if (session.state === 'outcome_unknown' || session.turn_state === 'outcome_unknown') outcomesUnknown.add(session.task_id);
+      const prior = sessionByTask.get(session.task_id);
+      if (!prior || session.updated_at > prior.updated_at) sessionByTask.set(session.task_id, session);
+    }
+    return { sessionByTask, taskBySession, outcomesUnknown };
+  }, [sessions]);
+  const observedState = (task: Task) => (task.state === 'running' || task.state === 'draft') && outcomesUnknown.has(task.id) ? 'outcome_unknown' : task.state;
   const recentSession = selected ? sessionByTask.get(selected.id) : undefined;
   const selectedConnection = connectionById.get(readySession?.connection_id ?? recentSession?.connection_id ?? '');
-  const sessionRevision = selectedSessions.map(session => `${session.id}:${session.revision}:${session.turn_state}`).join('|');
-  const history = useTaskThreadHistory(selectedId, status === 'connected', sessionRevision);
+  const taskActivity = useMemo(() => indexTaskActivity(events, taskBySession), [events, taskBySession]);
   const [goalPhase, setGoalPhase] = useState<{ taskId: string; state: string; target: GoalRunTarget; artifacts?: string[]; blocker?: string; expired?: boolean }>();
   const selectedTask = useRef(selected);
   selectedTask.current = selected;
@@ -212,7 +258,7 @@ export function App() {
       } catch { /* Keep the verified run state when its optional detail is unavailable. */ }
     });
     return () => { active = false; };
-  }, [runningTaskId, status, eventSequence]);
+  }, [runningTaskId, status, goalEventSequence]);
   const runBrief = runningTaskId && goalPhase?.taskId === runningTaskId ? goalPhase : undefined;
   const taskPhase = selected && (observedState(selected) === 'outcome_unknown' ? 'outcome_unknown' : runBrief?.state ?? selected.state);
   const needsRecovery = taskPhase === 'outcome_unknown' || uncertainTaskSend;
@@ -240,8 +286,11 @@ export function App() {
           ]));
         }
       }
-      const rewound = snapshotSequence.current !== null && snapshot.sequence < snapshotSequence.current;
+      const rewound = liveCursor.current !== null && snapshot.sequence < liveCursor.current;
+      if (rewound) { setJournalGeneration(value => value + 1); setSendFeedback([]); }
       snapshotSequence.current = snapshot.sequence;
+      liveCursor.current = snapshot.sequence;
+      setGoalEventSequence(snapshot.sequence);
       const nextTaskPage = snapshot.tasks_next_cursor ?? null;
       const keepOlder = !rewound && nextTaskPage !== null && loadedOlderTasks.current;
       if (!keepOlder) {
@@ -252,9 +301,11 @@ export function App() {
       latestTaskIds.current = freshIds;
       setTaskSnapshotLimited(nextTaskPage !== null);
       setTasks(current => {
-        if (rewound || nextTaskPage === null) return snapshot.tasks;
+        if (rewound) return snapshot.tasks;
+        const reconciled = reconcileProjections(current, snapshot.tasks);
+        if (nextTaskPage === null) return reconciled;
         const selectedTaskId = selectionGeneration.current.id;
-        return [...snapshot.tasks, ...current.filter(task => !freshIds.has(task.id) && (keepOlder || task.id === selectedTaskId))];
+        return [...reconciled, ...current.filter(task => !freshIds.has(task.id) && (keepOlder || task.id === selectedTaskId))];
       });
       setTasksFresh(true);
       setStatus('connected');
@@ -300,7 +351,8 @@ export function App() {
           }
           if (!eventIsCurrent()) return;
           setEventSequence(batch.sequence);
-          setEvents(earlierEventWindow(batch.events, []).events); setWindowReplacement(null); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor);
+          commitEvents(earlierEventWindow(batch.events, []).events); setWindowReplacement(null); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor);
+          journalTail.current = batch.next_cursor;
           setNextEventCursor(batch.next_cursor); setEventPageMore(batch.next_cursor < batch.sequence);
           setEventsFresh(!batch.gap);
           if (batch.gap) { setEventGapObserved(true); failures.push(messages[language].eventGap); }
@@ -313,7 +365,7 @@ export function App() {
         readHistory(),
         read(api.projectsList, setProjects),
         read(sessionApi.connectionsList, setConnections),
-        read(sessionApi.sessionsList, records => { setSessions(records); setSessionsFresh(true); }, true),
+        read(sessionApi.sessionsList, records => { setSessions(current => rewound ? records : reconcileProjections(current, records)); setSessionsFresh(true); }, true),
         nextTaskPage && selectedTaskId && !freshIds.has(selectedTaskId)
           ? read(() => api.taskGet(selectedTaskId), task => setTasks(current => {
             if (task.id !== selectedTaskId || selectionGeneration.current.id !== selectedTaskId) return current;
@@ -330,6 +382,7 @@ export function App() {
       } else {
         reconnectFailures.current = 0;
       }
+      readsNeedReconciliation.current = failures.length > 0;
       setError(failures.join(' '));
     } catch (error) {
       if (!isCurrent()) return;
@@ -339,26 +392,103 @@ export function App() {
     } finally {
       if (isCurrent()) setRefreshing(false);
     }
-  }, [language]);
+  }, [language, commitEvents]);
+  const observeChanges = useCallback(async () => {
+    if (liveRead.current) return;
+    const cursor = liveCursor.current;
+    const request = refreshSequence.current;
+    const current = () => request === refreshSequence.current;
+    if (cursor === null || readsNeedReconciliation.current) { await refresh(true); return; }
+    liveRead.current = true;
+    try {
+      const batch = await api.events(cursor);
+      if (!current()) return;
+      if (!validEventDelta(batch, cursor)) {
+        await refresh(true);
+        return;
+      }
+      if (!batch.events.length) return;
+      const changes = changedProjections(batch.events);
+      if (changes.catalogChanged || changes.tasks.size + changes.sessions.size > 12) {
+        await refresh(true);
+        return;
+      }
+      const knownTasks = new Set(currentTasks.current.map(task => task.id));
+      const [taskUpdates, sessionUpdates] = await Promise.all([
+        Promise.all([...changes.tasks].filter(id => knownTasks.has(id)).map(id => api.taskGet(id))),
+        Promise.all([...changes.sessions].map(async ([id, revision]) => {
+          const record = await sessionApi.sessionsGet(id);
+          const previous = currentSessions.current.find(session => session.id === id);
+          if (record?.id !== id || !record.task_id || !Number.isSafeInteger(record.revision) || record.revision < revision
+            || previous && previous.task_id !== record.task_id) throw new Error('Invalid session observation');
+          return record;
+        })),
+      ]);
+      const launchedTasks = new Set(sessionUpdates.filter(record => changes.launched.has(record.id)
+        && knownTasks.has(record.task_id) && !changes.tasks.has(record.task_id)).map(record => record.task_id));
+      if (launchedTasks.size) taskUpdates.push(...await Promise.all([...launchedTasks].map(id => api.taskGet(id))));
+      if (!current()) return;
+      liveCursor.current = batch.next_cursor;
+      if (taskUpdates.length) setTasks(previous => mergeProjections(previous, taskUpdates));
+      if (sessionUpdates.length) setSessions(previous => mergeProjections(previous, sessionUpdates, true));
+      if (changes.goalSequence) setGoalEventSequence(changes.goalSequence);
+      if (eventRequestCursor.current !== undefined) return;
+      const previous = journalEvents.current;
+      const unseen = batch.events.filter(event => event.sequence > (previous.at(-1)?.sequence ?? 0));
+      if (unseen.length) {
+        const skippedPage = journalTail.current < cursor;
+        const window = earlierEventWindow(unseen, skippedPage ? [] : previous);
+        commitEvents(window.replaced || skippedPage ? unseen : [...previous, ...unseen]);
+        if (window.replaced || skippedPage) {
+          setEarliestCursor(unseen[0].sequence - 1);
+          setWindowReplacement(window.reason);
+          if (skippedPage) setEventGapObserved(true);
+        }
+      }
+      journalTail.current = Math.max(journalTail.current, batch.next_cursor);
+      setEventSequence(batch.sequence);
+      setNextEventCursor(batch.next_cursor);
+      setEventPageMore(batch.next_cursor < batch.sequence);
+      setByteLimitedPage(!!batch.byte_limited);
+    } catch {
+      if (current()) await refresh(true);
+    } finally { liveRead.current = false; }
+  }, [refresh, commitEvents]);
+
   useEffect(() => { void refresh(); }, [refresh]);
   const pollWhileConnected = !!selectedId || tasks.some(task => activeStates.has(task.state) || task.state === 'cancel_requested');
   useEffect(() => {
     if (refreshing || busy || sendBusy || loadingTaskPage || status === 'connecting') return;
     if (status === 'connected' && page) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
     const delay = status === 'disconnected'
       ? 1500 * 2 ** Math.min(Math.max(0, reconnectFailures.current - 1), 3)
       : pollWhileConnected ? 1500 : 5000;
-    const timer = setTimeout(() => void refresh(true), delay);
-    return () => clearTimeout(timer);
-  }, [pollWhileConnected, status, busy, sendBusy, page, refreshing, loadingTaskPage, refresh]);
+    function schedule() {
+      timer = setTimeout(async () => {
+        if (status === 'disconnected') await refresh(true);
+        else await observeChanges();
+        if (active) schedule();
+      }, delay);
+    }
+    schedule();
+    return () => { active = false; clearTimeout(timer); };
+  }, [pollWhileConnected, status, busy, sendBusy, page, refreshing, loadingTaskPage, refresh, observeChanges]);
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
     try { localStorage.setItem('agentbaton.language', language); } catch { /* UI storage failure never changes execution authority. */ }
   }, [language]);
+  const releaseHistoryPage = useCallback(() => {
+    if (eventRequestCursor.current === undefined) return;
+    eventRequestCursor.current = undefined;
+    void refresh(true);
+  }, [refresh]);
   const newTask = useCallback(() => {
-    setView('tasks'); setSelectedId(undefined); setGoal(''); setTab('conversation'); clearPages(); createKey.current = null;
+    releaseHistoryPage();
+    setView('tasks'); setSelectedId(undefined); drafts.write(undefined, ''); setTab('conversation'); clearPages(); createKey.current = null;
     setTimeout(() => composer.current?.focus(), 0);
-  }, [clearPages]);
+  }, [clearPages, drafts, releaseHistoryPage]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
@@ -370,18 +500,22 @@ export function App() {
     document.addEventListener('keydown', shortcut);
     return () => document.removeEventListener('keydown', shortcut);
   }, [page, selectedId, newTask, openPage, backPage, closeTask]);
-  function showError(e: unknown) {
-    setError((e instanceof Error ? e.message : String(e)) + (e instanceof DaemonError && e.sideEffectState === 'unknown' ? ` ${t.sideEffectUnknown}` : ''));
+  function errorText(error: unknown) {
+    return (error instanceof Error ? error.message : String(error))
+      + (error instanceof DaemonError && error.sideEffectState === 'unknown' ? ` ${t.sideEffectUnknown}` : '');
   }
-  async function createTask(event?: React.SubmitEvent<HTMLFormElement>, summary?: string, projectOverride?: string) {
-    event?.preventDefault();
-    const text = (summary ?? goal).trim();
+  function showError(error: unknown) { setError(errorText(error)); }
+  async function createTask(input: string, fromSummary = false, projectOverride?: string) {
+    const text = input.trim();
     if (!text || busy || status !== 'connected') return;
     setBusy(true); setError(''); createKey.current ??= crypto.randomUUID();
     try {
       const targetProject = projectOverride ?? projectId;
       const task = targetProject ? await api.create(text, createKey.current, targetProject) : await api.create(text, createKey.current);
-      createKey.current = null; setGoal(''); if (summary !== undefined) { setQuickSummary(''); setQuickSummaryProject(undefined); }
+      createKey.current = null; if (fromSummary) { setQuickSummary(''); setQuickSummaryProject(undefined); }
+      else drafts.clearIfUnchanged(undefined, input);
+      workspaceScroll.current = scrollRef.current?.scrollTop ?? 0;
+      tabScroll.current.clear(); restoreTab.current = null;
       setSelectedId(task.id); setView('tasks'); setTab('conversation'); clearPages();
       await refresh();
     } catch (e) { showError(e); }
@@ -392,10 +526,13 @@ export function App() {
     if (!canCompose || !observed || !Number.isSafeInteger(observed.revision) || observed.revision<1 || currentTask.current?.id!==observedTask.id || !text.trim() || busy || sendBusyRef.current || sendLock.current || status!=='connected' || uncertainTaskSend) return;
     const selectionEpoch=selectionGeneration.current.epoch;
     sendLock.current=true;changeSendBusy(true);setError('');
+    setSendError(current => current?.taskId === observedTask.id ? undefined : current);
     const taskStamp=(task:Task)=>JSON.stringify([task.id,task.project_id,task.revision,task.spec_revision,task.state,task.goal]);
     const sessionStamp=(session:ManagedSession)=>JSON.stringify([session.id,session.task_id,session.project_id,session.workspace_id,session.connection_id,session.grant_id,session.native_session_id,session.revision,session.state]);
     const fingerprint=JSON.stringify([taskStamp(observedTask),sessionStamp(observed),text]);
     const key=messageKeys.current.get(fingerprint)??crypto.randomUUID();messageKeys.current.set(fingerprint,key);
+    const feedback: SendFeedback = { taskId: observedTask.id, sessionId: observed.id, key, text, expectedRevision: observed.revision, committed: false };
+    setSendFeedback(current => [...current.filter(message => message.key !== key), feedback]);
     let dispatched=false;
     try {
       const [task,session]=await Promise.all([api.taskGet(observedTask.id),sessionApi.sessionsGet(observed.id)]);
@@ -405,23 +542,28 @@ export function App() {
       const result=await sessionApi.sessionsSend(observed,text,key);
       if (!result || result.id!==observed.id || result.task_id!==observedTask.id || result.project_id!==observed.project_id || result.connection_id!==observed.connection_id || result.workspace_id!==observed.workspace_id || result.grant_id!==observed.grant_id || observed.native_session_id!==null&&result.native_session_id!==observed.native_session_id || !Number.isSafeInteger(result.revision) || result.revision<=observed.revision) throw new Error(taskActionsMessages[language].uncertain);
       messageKeys.current.delete(fingerprint);
-      if(clearComposer&&selectionGeneration.current.epoch===selectionEpoch&&currentTask.current?.id===observedTask.id&&currentGoal.current===text)setGoal('');
-      await acknowledgeTaskMessage(result.id, key).catch(() => { /* Refresh will show the retained receipt. */ });
-      await refresh(true);
+      if (clearComposer) drafts.clearIfUnchanged(observedTask.id, text);
+      setSendFeedback(current => current.map(message => message.key === key ? { ...message, committed: true } : message));
+      setSessions(current => mergeProjections(current, [result]));
+      setThreadRefresh(previous => ({ taskId: observedTask.id, version: (previous?.version ?? 0) + 1 }));
+      try { await acknowledgeTaskMessage(result.id, key); }
+      catch { await refresh(true); }
     } catch (e) {
+      setSendFeedback(current => current.filter(message => message.key !== key));
       if (e instanceof DaemonError && e.code === 'TASK_MESSAGE_DISCARDED') messageKeys.current.delete(fingerprint);
-      if(dispatched&&(!(e instanceof DaemonError)||e.code==='OUTCOME_UNKNOWN'||!['none','not_started'].includes(e.sideEffectState)))setUncertainSessions(current=>new Set([...current,observed.id]));
-      if(selectionGeneration.current.epoch===selectionEpoch&&currentTask.current?.id===observedTask.id)showError(e);
+      const unknown = dispatched && (!(e instanceof DaemonError) || e.code === 'OUTCOME_UNKNOWN' || !['none','not_started'].includes(e.sideEffectState));
+      if (unknown) {
+        setUncertainSessions(current => new Set([...current, observed.id]));
+        void refresh(true);
+      }
+      if (selectionGeneration.current.epoch === selectionEpoch || dispatched) setSendError({ taskId: observedTask.id, text: errorText(e) });
     } finally {sendLock.current=false;changeSendBusy(false);}
-  }
-  async function sendTaskMessage(event:React.SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();if(selected)await sendTaskText(selected,goal,true);
   }
   function navigateTask(task:Task,action:TaskAction,opener:HTMLButtonElement) {
     if(busy||selected?.id!==task.id||selected.project_id!==task.project_id)return;
     setTaskIntent({taskId:task.id,projectId:task.project_id,action,key:crypto.randomUUID(),goalRun:action==='review'?runBrief?.target:undefined});
     if(action==='workspace')openPage('execution', opener);
-    else {setDetailsTaskId(task.id);setTab('details');clearPages();}
+    else {focusNextTab.current = true; changeTaskTab('details'); clearPages();}
   }
   async function cancelTask(task: Task) {
     if(!['draft','running','outcome_unknown'].includes(task.state))return;
@@ -452,7 +594,7 @@ export function App() {
       if (!older.length) { setEventGapObserved(true); setError(t.eventGap); return; }
       const window = earlierEventWindow(older, events);
       setEventSequence(batch.sequence);
-      setEvents(window.events); setWindowReplacement(window.reason); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor); eventRequestCursor.current = cursor;
+      commitEvents(window.events); setWindowReplacement(window.reason); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor); eventRequestCursor.current = cursor;
       setEventsFresh(true);
       if (window.replaced || batch.byte_limited) { setNextEventCursor(batch.next_cursor); setEventPageMore(batch.next_cursor < batch.sequence); }
     } catch (e) { showError(e); }
@@ -467,7 +609,7 @@ export function App() {
       if (request !== eventReadSequence.current) return;
       if (batch.gap || (batch.next_cursor <= cursor && batch.sequence > cursor)) { setEventGapObserved(true); setError(t.eventGap); return; }
       setEventSequence(batch.sequence);
-      setEvents(earlierEventWindow(batch.events, []).events); setWindowReplacement(null); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor); setNextEventCursor(batch.next_cursor); setEventPageMore(batch.next_cursor < batch.sequence); eventRequestCursor.current = cursor;
+      commitEvents(earlierEventWindow(batch.events, []).events); setWindowReplacement(null); setByteLimitedPage(!!batch.byte_limited); setEarliestCursor(cursor); setNextEventCursor(batch.next_cursor); setEventPageMore(batch.next_cursor < batch.sequence); eventRequestCursor.current = cursor;
       setEventsFresh(true);
     } catch (e) { showError(e); }
     finally { setBusy(false); }
@@ -492,10 +634,12 @@ export function App() {
     } catch (error) { showError(error); }
     finally { setLoadingTaskPage(false); }
   }
-  function openTask(id: string) {
-    eventRequestCursor.current = undefined;
+  const openTask = useCallback((id: string) => {
+    if (!selectionGeneration.current.id && view === 'tasks' && !page) workspaceScroll.current = scrollRef.current?.scrollTop ?? 0;
+    tabScroll.current.clear(); restoreTab.current = null;
+    releaseHistoryPage();
     setSelectedId(id); setTaskOpenRequest(request => request + 1);
-    setGoal(''); setTab('conversation'); setView('tasks'); clearPages(); createKey.current = null;
+    setTab('conversation'); setView('tasks'); clearPages(); createKey.current = null;
     if (latestTaskIds.current.has(id) || status !== 'connected') return;
     const seen = snapshotSequence.current;
     void api.taskGet(id).then(task => {
@@ -505,16 +649,16 @@ export function App() {
         if (!existing) return [...current, task];
         return existing.revision < task.revision ? current.map(row => row.id === id ? task : row) : current;
       });
-    }).catch(showError);
-  }
+    }).catch(error => { if (selectionGeneration.current.id === id) setError(error instanceof Error ? error.message : String(error)); });
+  }, [view, page, clearPages, scrollRef, status, releaseHistoryPage]);
   function viewNotificationEvent(eventId: string) { setFocusedEventId(eventId); setFocusedEventRequest(current => current + 1); setView('history'); setSelectedId(undefined); clearPages(); }
   function navigate(next: View) {
     if (page && next === view) {
       backToBase();
       return;
     }
-    if (next !== 'history') eventRequestCursor.current = undefined;
-    setView(next); clearPages(); setSelectedId(undefined); setGoal(''); createKey.current = null;
+    if (next !== 'history') releaseHistoryPage();
+    setView(next); clearPages(); setSelectedId(undefined); createKey.current = null;
   }
   const filtered = tasks.filter(task => {
     const state = observedState(task);
@@ -522,11 +666,6 @@ export function App() {
       || (filter === 'active' ? activeStates.has(state) : filter === 'attention' ? attentionStates.has(state) : filter === 'drafts' ? state === 'draft' : finishedStates.has(state)));
   });
   const taskEvents = selected ? events.filter(event => event.aggregate_id === selected.id || selectedSessions.some(session => session.id === event.aggregate_id)) : [];
-  const conversationEvents = history.events;
-  const transcript = groupTranscript(conversationEvents, taskMessageText, 'session.message_queued');
-  const displayedTurns = new Set(conversationEvents
-    .filter(event => event.kind === 'session.message_queued')
-    .map(event => (event.payload as { turn_id?: string } | null)?.turn_id));
   const recoveredForTask = recoveredMessages.filter(receipt => receipt.task_id === selected?.id);
   const pendingForTask = pendingMessages.filter(pending => selectedSessions.some(session => session.id === pending.session_id));
   async function discardSavedMessage(pending: PendingTaskMessage) {
@@ -567,9 +706,8 @@ export function App() {
     try {
       await acknowledgeTaskMessage(receipt.session_id, receipt.request_key);
       setRecoveredMessages(current => current.filter(row => row.session_id !== receipt.session_id || row.request_key !== receipt.request_key));
-      if (currentTask.current?.id === receipt.task_id) {
-        setGoal(text => text === receipt.text ? '' : text);
-      }
+      drafts.clearIfUnchanged(receipt.task_id, receipt.text);
+      setSendError(current => current?.taskId === receipt.task_id ? undefined : current);
       await refresh(true);
     } catch (failure) {
       showError(failure);
@@ -638,12 +776,9 @@ export function App() {
           const session = sessionByTask.get(task.id);
           const state = observedState(task);
           const agent = session ? connectionById.get(session.connection_id)?.name : undefined;
-          const progress = session?.turn_state === 'completed' && state === 'running' ? [agent, c.replyRecorded].filter(Boolean).join(' · ') : undefined;
-          return <Button className="task-card" data-testid="task-card" data-task-id={task.id} key={task.id} onClick={() => openTask(task.id)} aria-label={`${c.openTask}: ${task.goal}`}>
-            <div className="card-top"><span className={`task-state state-${state}`}><span className="status-dot" />{stateText(state)}</span></div>
-            <Title order={2}>{task.goal}</Title>
-            {progress && <p className="card-footer">{progress}</p>}
-          </Button>;
+          return <TaskCard key={task.id} id={task.id} title={task.goal} state={state} stateLabel={stateText(state)}
+            progress={taskCardProgress(state, session, taskActivity.get(task.id), language)}
+            agent={agent} project={projectById.get(task.project_id ?? '')?.name} openLabel={c.openTask} onOpen={openTask} />;
         })}</div> : status === 'connected' && <p className="canvas-empty">
           {filter === 'all' ? projectId ? c.emptyProject : c.emptyTasks : c.noMatches}
           {filter !== 'all' && <Button type="button" className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</Button>}
@@ -651,21 +786,21 @@ export function App() {
         {tasks.some(task => !latestTaskIds.current.has(task.id)) && <p className="hint">{language === 'zh' ? '较早任务显示上次读取的状态。打开任务可立即刷新。' : 'Earlier tasks show their last read status. Open a task to refresh it.'}</p>}
         {taskPageCursor && <Button className="text-button" type="button" disabled={refreshing || loadingTaskPage || status !== 'connected'} onClick={() => void loadMoreTasks()}>{language === 'zh' ? '加载更早的任务' : 'Load earlier tasks'}</Button>}
       </>}
-      {showingCanvas && selected && <section className="task-thread" data-testid="task-thread" data-task-id={selected.id}><header className="page-heading">
+      {showingCanvas && selected && <section className="task-thread" key={selected.id} data-testid="task-thread" data-task-id={selected.id}><header className="page-heading">
         <div className="page-title"><Button type="button" className="icon-button" aria-label={c.back} title={c.back} onClick={closeTask}><Icon name="back" /></Button><Title order={1} ref={taskTitle} tabIndex={-1}>{selected.goal}</Title></div>
         <span className={`task-state state-${taskPhase}`}><span className="status-dot" />{stateText(taskPhase ?? selected.state)}</span>
       </header>
       <Tabs value={tab} keepMountedMode="display-none" onChange={value => {
         if (value !== 'conversation' && value !== 'artifacts' && value !== 'details') return;
-        setTab(value);
-        if (value === 'details') setDetailsTaskId(selected.id);
+        changeTaskTab(value);
       }}>
         <Tabs.List className="thread-tabs" aria-label={language === 'zh' ? '任务内容' : 'Task content'}>
           {(['conversation', 'artifacts', 'details'] as const).map(item => <Tabs.Tab key={item} value={item}
             id={'tab-' + item} aria-controls={'panel-' + item}>{c[item]}</Tabs.Tab>)}
         </Tabs.List>
         <Tabs.Panel value="conversation" id="panel-conversation" aria-labelledby="tab-conversation">
-        {tab === 'conversation' && <>
+        <>
+          {sendError?.taskId === selected.id && <Alert className="error" role="alert" color="red" title={t.error}>{sendError.text}</Alert>}
           {selected.state === 'draft' && !selectedSessions.length ? <Button className="primary" disabled={busy || status !== 'connected'} onClick={event => navigateTask(selected, 'workspace', event.currentTarget)}>{c.configure}</Button> : <>
             {taskPhase === 'awaiting_acceptance' || taskPhase === 'awaiting_approval' ? <div className="task-next">
               <div><p>{runBrief?.expired ? c.reviewExpired : c.reviewReason}</p>
@@ -685,34 +820,22 @@ export function App() {
             </div> : null}
             {pendingForTask.map(messageResolutionControls)}
             {selectedConnection && <p className="thread-agent">{selectedConnection.name}</p>}
-            <div className="conversation" aria-busy={history.loading}>
-              {history.before !== null && <Button className="text-button" type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadEarlier}>{c.olderMessages}</Button>}
-              {history.detached && <Button type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadLatest}>{c.latestMessages}</Button>}
-              {history.moreRecent && <Button type="button" disabled={status !== 'connected'} onClick={history.loadRecent}>{c.newerMessages}</Button>}
-              {history.error && <div role="alert" className="task-next"><p>{c.historyError}</p><Button type="button" disabled={status !== 'connected'} onClick={history.retry}>{t.refresh}</Button></div>}
-              {history.loading && <p role="status">{c.loadingMessages}</p>}
-              {history.replaced && <p role="status">{c.historyWindow}</p>}
-              {history.ready && !transcript.length && !recoveredForTask.length && <p>{c.noMessages}</p>}
-              {transcript.map(({first, user, text}, index) => !(index === 0 && user && history.before === null && text === selected.goal) &&
-                <article className={user ? 'user-message' : 'agent-message'} key={first.event_id}><p>{text}</p></article>)}
-              {recoveredForTask.map(receipt => <article className="user-message" key={receipt.turn_id}>
-                {!displayedTurns.has(receipt.turn_id) && <p>{receipt.text}</p>}
-                <p role="status">{recoveryLabels.received}</p>
-                <Button type="button" onClick={() => void markMessageSeen(receipt)}>{recoveryLabels.acknowledge}</Button>
-              </article>)}
-            </div>
-            {!!selectedSessions.length && <Disclosure className="observable-events" ref={sessionDetails}><DisclosureLabel>{c.eventDetails}</DisclosureLabel>
-              {selectedSessions.map(session => <p key={session.id}>{recordedSessionState(session, language)} · <code>{session.id}</code>{session.last_error && <span> · {session.last_error}</span>}</p>)}
-              {conversationEvents.filter(event => taskMessageText(event) !== sessionEventText(event)).map(event => event.kind === 'session.message_queued' && <pre key={event.event_id}>{sessionEventText(event)}</pre>)}
-              <EventList events={taskEvents} empty={t.noEvents} language={language} taskName={() => selected.goal} />
-              <Button className="text-button" onClick={() => navigate('history')}>{t.history}</Button>
-            </Disclosure>}
+            <TaskTranscript key={journalGeneration} task={selected} language={language} connected={status === 'connected'} observing={tab === 'conversation' && !page}
+              generation={threadRefresh?.taskId === selected.id ? threadRefresh.version : 0}
+              feedback={sendFeedback.filter(message => message.taskId === selected.id)} recovered={recoveredForTask}
+              receiptLabel={recoveryLabels.received} acknowledgeLabel={recoveryLabels.acknowledge}
+              onAcknowledge={receipt => void markMessageSeen(receipt)} onObserved={observedMessages} evidenceRef={sessionDetails}
+              evidence={selectedSessions.length ? <>
+                {selectedSessions.map(session => <p key={session.id}>{recordedSessionState(session, language)} · <code>{session.id}</code>{session.last_error && <span> · {session.last_error}</span>}</p>)}
+                <EventList events={taskEvents} empty={t.noEvents} language={language} taskName={() => selected.goal} />
+                <Button className="text-button" onClick={() => navigate('history')}>{t.history}</Button>
+              </> : null} />
             {(selectedSessions.length > 0 || selected.state !== 'draft') && <Disclosure className="secondary-section">
               <DisclosureLabel>{c.taskActions}</DisclosureLabel>
               <TaskActions task={selected} language={language} busy={busy} sendBusy={sendBusy} connected={status==='connected'} canSend={canCompose} recipient={readySession ? `${selectedConnection?.name ?? readySession.connection_id} · ${readySession.id}` : undefined} multipleSessions={readySessions.length>1} uncertain={needsRecovery} onNavigate={navigateTask} onSend={task=>void sendTaskText(task,task.goal)} />
             </Disclosure>}
           </>}
-        </>}
+        </>
         </Tabs.Panel>
         <Tabs.Panel value="artifacts" id="panel-artifacts" aria-labelledby="tab-artifacts">
         {tab === 'artifacts' && <>
@@ -782,30 +905,17 @@ export function App() {
       </Select></label>
       {conversionSource !== undefined && (conversionSource === 'local' ? '' : conversionSource) !== conversionProject &&
         <p>{c.convertSource} · {projectName(conversionSource)}. {c.convertCrossProject}</p>}
-      <Button className="primary" disabled={busy || status !== 'connected' || !conversionSummary.trim() || !!projectById.get(conversionProject ?? '')?.archived} onClick={() => void createTask(undefined, conversionSummary, conversionProject)}>{c.createDraft}</Button></>}
+      <Button className="primary" disabled={busy || status !== 'connected' || !conversionSummary.trim() || !!projectById.get(conversionProject ?? '')?.archived} onClick={() => void createTask(conversionSummary, true, conversionProject)}>{c.createDraft}</Button></>}
         </div>
       </section>)}
     </div></div>
-    {showingCanvas && status === 'connected' && (!selected || tab === 'conversation' && (canCompose || !!goal && needsRecovery)) && <div className="composer-wrap" hidden={page !== null}>
-      <Form className="composer" data-testid="goal-composer" onSubmit={selected ? sendTaskMessage : createTask}>
-        <label className="sr-only" htmlFor="goal">{selected ? c.message : t.goal}</label>
-        <Textarea ref={composer} data-testid="goal-input" id="goal" disabled={busy || sendBusy || (!!selected && !canCompose)} value={goal} maxLength={selected ? 16384 : 8192}
-          onChange={event => { setGoal(event.target.value); createKey.current = null; }}
-          onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
-          placeholder={selected ? c.messagePlaceholder : c.goalPlaceholder} required rows={2} />
-        <div className="composer-controls">
-          {!selected && <label className="composer-project"><Icon name="folder" /><span className="sr-only">{t.project}</span>
-            <Select disabled={busy} value={projectId} onChange={value => { setProjectId(value); createKey.current = null; }}>
-              <SelectOption value="">{t.localDrafts}</SelectOption>
-              {projects.map(project => <SelectOption key={project.id} value={project.id} disabled={project.archived}>{project.name}{project.archived ? ` (${t.archived})` : ''}</SelectOption>)}
-            </Select>
-          </label>}
-          {selected && <span className="sr-only">{selectedConnection?.name}</span>}
-          <Button type="submit" className="send-button primary" aria-label={selected ? c.send : t.create} title={`${selected ? c.send : t.create} (Enter)`}
-            disabled={busy || sendBusy || !goal.trim() || (!!selected && !canCompose) || (!selected && !!projectById.get(projectId)?.archived)}><Icon name="send" /></Button>
-        </div>
-      </Form>
-    </div>}
+    {showingCanvas && (!selected ? status === 'connected' : tab === 'conversation' && (canCompose || threadRefresh?.taskId === selected.id && taskAllowsExecution(selected) && !needsRecovery || !!drafts.read(selected.id))) &&
+      <TaskComposer taskId={selected?.id} recipient={selectedConnection?.name} language={language} drafts={drafts} inputRef={composer}
+        hidden={page !== null} busy={busy || sendBusy} readOnly={!!selected && (!canCompose || status !== 'connected')}
+        lockedReason={selected && (status !== 'connected' ? c.offline : recoveredForTask.length ? recoveryLabels.review : uncertainTaskSend ? c.unsent : undefined)}
+        projects={projects} projectId={projectId} onProject={id => { setProjectId(id); createKey.current = null; }}
+        onEditGoal={() => { createKey.current = null; }}
+        onSubmit={text => { if (selected) void sendTaskText(selected, text, true); else void createTask(text); }} />}
     </AppShell.Main>
   </AppShell>;
 }

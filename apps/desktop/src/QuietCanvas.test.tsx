@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { api, request, acknowledgeTaskMessage, DaemonError, type Task } from './api';
+import { api, request, acknowledgeTaskMessage, DaemonError, type JournalEvent, type Task } from './api';
 import { sessionApi, type ManagedSession } from './session-api';
 import { validationApi } from './validation-api';
 import { dataValidationApi } from './data-validation-api';
@@ -207,5 +207,132 @@ describe('Quiet Canvas product UI with mocked transport', () => {
     expect(screen.getByLabelText('Task message')).toHaveValue('Do not replay this text');
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     expect(sessionApi.sessionsSend).toHaveBeenCalledExactlyOnceWith(session, 'Do not replay this text', expect.any(String));
+  });
+});
+
+describe('Task conversation live feedback', () => {
+  const session: ManagedSession = { id: 'home-session', task_id: draft.id, project_id: 'project',
+    workspace_id: 'workspace', connection_id: 'connection', grant_id: 'grant', state: 'ready',
+    revision: 2, native_session_id: 'native', created_at: date, updated_at: date, last_error: null, turn_state: null };
+
+  function bindSession() {
+    vi.mocked(sessionApi.sessionsList).mockResolvedValue([session]);
+    vi.mocked(sessionApi.sessionsGet).mockResolvedValue(session);
+    vi.mocked(api.taskGet).mockResolvedValue(draft);
+    vi.mocked(acknowledgeTaskMessage).mockResolvedValue(null);
+  }
+
+  it('submits once, displays a real reply, and never substitutes a full workspace refresh for a transcript update', async () => {
+    bindSession();
+    let finish!: (value: ManagedSession) => void;
+    vi.mocked(sessionApi.sessionsSend).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const text = draft.goal;
+    const retained: JournalEvent[] = [];
+    vi.mocked(request).mockImplementation(async (command, args) => command === 'tasks_history' ? {
+      task_id: args?.taskId, events: args?.taskId === draft.id ? retained.filter(row => row.sequence > Number(args?.after ?? 0)) : [],
+      next_cursor: null,
+    } as never : undefined as never);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: `Open task: ${draft.goal}` }));
+    const input = await screen.findByLabelText('Task message');
+    await user.type(input, text);
+    await user.keyboard('{Enter}{Enter}');
+    expect(await screen.findByText('Submitting…')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    await waitFor(() => expect(sessionApi.sessionsSend).toHaveBeenCalledExactlyOnceWith(session, text, expect.any(String)));
+    expect(input).toHaveFocus();
+    retained.push({ sequence: 2, event_id: 'queued', aggregate_id: session.id, revision: 3,
+      kind: 'session.message_queued', occurred_at: date, source: 'user_action', payload: { turn_id: 'turn', text } });
+    await waitFor(() => expect(vi.mocked(request).mock.calls.filter(([command]) => command === 'tasks_history').length).toBeGreaterThan(1), { timeout: 3000 });
+    expect(screen.getAllByText(text, { selector: 'article p' })).toHaveLength(1);
+    expect(screen.getByText('Submitting…')).toBeVisible();
+    retained.push({ sequence: 3, event_id: 'first-progress', aggregate_id: session.id, revision: 4,
+      kind: 'session.update', occurred_at: date, source: 'provider_runtime',
+      payload: { update: { kind: { kind: 'agent_text', text: 'I found the missing total.' } } } });
+    await act(async () => finish({ ...session, state: 'running', revision: 5 }));
+    expect(await screen.findByText('I found the missing total.')).toBeVisible();
+    expect(screen.getAllByText(text, { selector: 'article p' })).toHaveLength(1);
+    expect(screen.queryByText('Submitting…')).toBeNull();
+    expect(input).toHaveValue('');
+    expect(input).toHaveFocus();
+    expect(api.snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the failed input with its original task across quick navigation and restores canvas and tab scroll', async () => {
+    bindSession();
+    let fail!: (error: Error) => void;
+    vi.mocked(sessionApi.sessionsSend).mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    const opener = await screen.findByRole('button', { name: `Open task: ${draft.goal}` });
+    const scroll = container.querySelector<HTMLElement>('.page-scroll')!;
+    scroll.scrollTop = 240;
+    await user.click(opener);
+    expect(screen.getByRole('heading', { name: draft.goal })).toHaveFocus();
+    await user.type(await screen.findByLabelText('Task message'), 'Keep my draft');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(sessionApi.sessionsSend).toHaveBeenCalledTimes(1));
+    scroll.scrollTop = 124;
+    await user.click(screen.getByRole('tab', { name: 'Artifacts' }));
+    expect(scroll.scrollTop).toBe(0);
+    await user.click(screen.getByRole('tab', { name: 'Conversation' }));
+    expect(scroll.scrollTop).toBe(124);
+    await user.click(screen.getByRole('button', { name: 'Back to tasks' }));
+    expect(scroll.scrollTop).toBe(240);
+    expect(screen.getByRole('button', { name: `Open task: ${draft.goal}` })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: `Open task: ${running.goal}` }));
+    expect(screen.queryByText('Submitting…')).toBeNull();
+    await act(async () => fail(new DaemonError('STALE_REVISION', 'The session changed', 'not_started')));
+    expect(screen.queryByText('The session changed')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Back to tasks' }));
+    await user.click(screen.getByRole('button', { name: `Open task: ${draft.goal}` }));
+    expect(screen.getByLabelText('Task message')).toHaveValue('Keep my draft');
+    expect(screen.getByRole('alert')).toHaveTextContent('The session changed');
+    expect(sessionApi.sessionsSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the selected draft through disconnect and reconciles from a new snapshot before sending', async () => {
+    bindSession();
+    const connected = { tasks: [draft, running], sequence: 1, api_version: 1, database_schema_version: 19 };
+    vi.mocked(api.snapshot).mockResolvedValueOnce(connected).mockRejectedValueOnce(new DaemonError('BACKGROUND_OFFLINE', 'Socket disconnected', 'none')).mockResolvedValue(connected);
+    vi.mocked(api.events).mockImplementation(async cursor => {
+      if (cursor === 1 && vi.mocked(api.snapshot).mock.calls.length === 1) {
+        throw new DaemonError('PROVIDER_DISCONNECTED', 'Socket disconnected', 'none');
+      }
+      return { events: [], next_cursor: 1, sequence: 1, gap: false };
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: `Open task: ${draft.goal}` }));
+    await user.type(await screen.findByLabelText('Task message'), 'Preserved during disconnect');
+    expect(await screen.findAllByText('Background disconnected', undefined, { timeout: 3500 })).not.toHaveLength(0);
+    const input = screen.getByLabelText('Task message');
+    expect(input).toHaveValue('Preserved during disconnect');
+    expect(input).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Retry connection' }));
+    await waitFor(() => expect(screen.getByLabelText('Task message')).not.toHaveAttribute('readonly'));
+    expect(screen.getByLabelText('Task message')).toHaveValue('Preserved during disconnect');
+    expect(sessionApi.sessionsSend).not.toHaveBeenCalled();
+  });
+
+  it('reads a cursor delta and only refreshes the affected session projection', async () => {
+    bindSession();
+    const event: JournalEvent = { sequence: 2, event_id: 'progress', aggregate_id: session.id, revision: 3,
+      kind: 'session.update', occurred_at: date, source: 'provider_runtime',
+      payload: { update: { kind: { kind: 'agent_text', text: 'Verified result from the journal.' } } } };
+    vi.mocked(api.snapshot).mockResolvedValue({ tasks: [{ ...draft, state: 'running' }, running], sequence: 1, api_version: 1, database_schema_version: 19 });
+    vi.mocked(api.events).mockImplementation(async cursor => cursor === 1
+      ? { events: [event], next_cursor: 2, sequence: 2, gap: false }
+      : { events: cursor === 0 ? [{ ...event, sequence: 1, kind: 'task.created', event_id: 'created', aggregate_id: draft.id }] : [],
+          next_cursor: Math.max(1, cursor), sequence: Math.max(1, cursor), gap: false });
+    vi.mocked(sessionApi.sessionsGet).mockResolvedValue({ ...session, revision: 3 });
+    render(<App />);
+    await screen.findAllByTestId('task-card');
+    expect(await screen.findByText('Verified result from the journal.', undefined, { timeout: 4000 })).toBeVisible();
+    expect(sessionApi.sessionsGet).toHaveBeenCalledExactlyOnceWith(session.id);
+    expect(api.taskGet).not.toHaveBeenCalled();
+    expect(sessionApi.sessionsList).toHaveBeenCalledTimes(1);
+    expect(api.snapshot).toHaveBeenCalledTimes(1);
   });
 });

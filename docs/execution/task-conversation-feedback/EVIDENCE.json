@@ -1,0 +1,53 @@
+{
+  "base": "24be069a8db875d385269b23fea744c8c2b5c419",
+  "integration_target": "refs/heads/collab/local-development",
+  "environment": {
+    "os": "26.6.1",
+    "architecture": "arm64"
+  },
+  "frontend": {
+    "build": "passed",
+    "tests_passed": 1637,
+    "test_files": 120,
+    "cases": "cursor deltas, draft and sending state, navigation, unknown outcomes and duplicate suppression"
+  },
+  "native_webview": {
+    "firstProgress": "First verified progress.",
+    "initialCardColumns": "372px 372px",
+    "otherTaskIsolated": true,
+    "passed": true,
+    "restoredFocus": true,
+    "singleVisibleEcho": true,
+    "submitting": true,
+    "real_daemon_queue_count": 1
+  },
+  "browser_real_daemon": {
+    "widths": [
+      1488,
+      1440,
+      1024,
+      760,
+      390
+    ],
+    "task_count": 32,
+    "empty": true,
+    "long_title": true,
+    "reduced_motion": true,
+    "scroll_and_focus": true,
+    "baseline": "24be069a",
+    "real_daemon": true
+  },
+  "logs": {
+    "artifacts/native-checks/frontend-test-verified.log": "a6a02bde3fbf7b9d3d15c4f36cd4604f4e9e12dcccff2d301da521f3dacc957d",
+    "artifacts/native-checks/final-frontend-build.log": "981de6a9faf497e1412a90693d8f6c17f8df87c6235563624948a94f369bb06a",
+    "artifacts/native-checks/native.json": "b7c40b97b3dcef2de6ce12d649507a66a9c0b1e1a448af3e95675e1f0d5d25ac",
+    "artifacts/native-checks/browser.json": "13bdf5caa2a087bc56167a4bd4a801d539e3349f9ca415221f06abd2d6ae694f",
+    "artifacts/native-checks/core-receipt.log": "a4e65a7871c3b293f8f9de644c39c071458a249bd105f8ad253c6f143b1e24eb"
+  },
+  "real_provider_accounts": "not run",
+  "verification_boundary": "Local protected-source development only, no hosted CI or publish.",
+  "core_lost_receipt": {
+    "test": "lost_task_message_reply_recovers_original_turn_without_dispatching_again",
+    "result": "passed"
+  }
+}

@@ -30,7 +30,7 @@ async function page(taskId: string, position: Position = {}) {
   return value;
 }
 
-export function useTaskThreadHistory(taskId: string | undefined, connected: boolean, revision: string) {
+export function useTaskThreadHistory(taskId: string | undefined, connected: boolean, revision: string, observing = true) {
   const [state, setState] = useState(() => ({ ...empty, taskId }));
   const [loading, setLoading] = useState(false);
   const [moreRecent, setMoreRecent] = useState(false);
@@ -39,6 +39,8 @@ export function useTaskThreadHistory(taskId: string | undefined, connected: bool
   const [latestCount, showLatest] = useState(0);
   const lastLatestRequest = useRef(0);
   const current = state.taskId === taskId ? state : { ...empty, taskId };
+  const stateRef = useRef(current);
+  stateRef.current = current;
   const context = useRef({ taskId, connected, epoch: 0 });
   if (context.current.taskId !== taskId || context.current.connected !== connected) {
     context.current = { taskId, connected, epoch: context.current.epoch + 1 };
@@ -49,46 +51,57 @@ export function useTaskThreadHistory(taskId: string | undefined, connected: bool
   faultRef.current = fault;
 
   useEffect(() => {
-    if (!taskId || !connected) return;
+    if (!taskId || !connected || !observing) return;
+    const selectedTaskId = taskId;
     const forceLatest = latestCount !== lastLatestRequest.current;
     lastLatestRequest.current = latestCount;
-    if (current.detached && !forceLatest) return;
     let active = true;
-    const position = retryCount > 0 && !current.ready ? {} : liveAfter.current > 0 ? { after: liveAfter.current } : {};
-    // A new task must start at its own latest page, even when its sequence is older.
-    const from = !forceLatest && state.taskId === taskId && current.ready ? position : {};
-    if (!current.ready) setLoading(true);
-    setMoreRecent(false);
-    setFault(previous => previous?.before !== undefined && state.taskId === taskId ? previous : null);
-    void (async () => {
-      let cursor: Position = from;
-      for (let pages = 0; pages < 4; pages++) {
-        const requestPosition = cursor;
-        const next = await page(taskId, requestPosition);
-        if (!active) return;
-        if (next.events.length) liveAfter.current = next.events.at(-1)!.sequence;
-        else if (cursor.after === undefined) liveAfter.current = 0;
-        setState(previous => {
-          if (requestPosition.after === undefined || previous.taskId !== taskId) {
-            return { taskId, ready: true, events: next.events, before: next.next_cursor, replaced: false, detached: false };
-          }
-          if (previous.detached) return previous;
-          const merged = earlierEventWindow(next.events, previous.events);
-          return {
-            ...previous,
-            events: merged.replaced ? next.events : [...previous.events, ...next.events],
-            before: merged.replaced ? next.events[0].sequence : previous.before,
-            replaced: previous.replaced || merged.replaced,
-          };
-        });
-        if (cursor.after === undefined || next.next_cursor === null) break;
-        cursor = { after: next.next_cursor };
-        if (pages === 3) setMoreRecent(true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function update(latest = false) {
+      if (!active || stateRef.current.detached && !latest) return;
+      let cursor: Position = !latest && stateRef.current.ready && liveAfter.current > 0 ? { after: liveAfter.current } : {};
+      const from = cursor;
+      if (!stateRef.current.ready) setLoading(true);
+      let failed = false;
+      try {
+        for (let pages = 0; pages < 4; pages++) {
+          const requestPosition = cursor;
+          const next = await page(selectedTaskId, requestPosition);
+          if (!active) return;
+          if (next.events.length) liveAfter.current = next.events.at(-1)!.sequence;
+          else if (cursor.after === undefined) liveAfter.current = 0;
+          setState(previous => {
+            if (requestPosition.after === undefined || previous.taskId !== taskId) {
+              if (!latest && previous.taskId === taskId && previous.ready && !next.events.length && !previous.events.length) return previous;
+              return { taskId, ready: true, events: next.events, before: next.next_cursor, replaced: false, detached: false };
+            }
+            if (previous.detached || !next.events.length) return previous;
+            const merged = earlierEventWindow(next.events, previous.events);
+            return {
+              ...previous,
+              events: merged.replaced ? next.events : [...previous.events, ...next.events],
+              before: merged.replaced ? next.events[0].sequence : previous.before,
+              replaced: previous.replaced || merged.replaced,
+            };
+          });
+          setMoreRecent(cursor.after !== undefined && next.next_cursor !== null && pages === 3);
+          if (cursor.after === undefined || next.next_cursor === null) break;
+          cursor = { after: next.next_cursor };
+        }
+        setFault(previous => previous?.before !== undefined ? previous : null);
+      } catch {
+        failed = true;
+        if (active) setFault(previous => previous?.before !== undefined ? previous : from);
+      } finally {
+        if (active) {
+          setLoading(false);
+          timer = setTimeout(() => void update(), failed ? 3500 : 1200);
+        }
       }
-    })().catch(() => { if (active) setFault(previous => previous?.before !== undefined ? previous : from); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [taskId, connected, revision, retryCount, latestCount]);
+    }
+    void update(forceLatest);
+    return () => { active = false; clearTimeout(timer); };
+  }, [taskId, connected, revision, observing, retryCount, latestCount]);
 
   async function loadEarlier(before = current.before) {
     if (!taskId || !connected || before === null || pastRead.current === context.current.epoch) return;

@@ -52,11 +52,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-it('reconnects with read-only refresh after a transient snapshot failure', async () => {
+it('reconnects with read-only snapshots after the cursor read and first reconciliation fail', async () => {
   vi.useFakeTimers();
   await act(async () => { render(<App />); });
   expect(screen.getByText('Local daemon connected')).toBeVisible();
-  vi.mocked(api.snapshot).mockRejectedValueOnce(new Error('Transient socket timeout'));
+  vi.mocked(api.events).mockRejectedValueOnce(new Error('Transient cursor socket timeout'));
+  vi.mocked(api.snapshot).mockRejectedValueOnce(new Error('Transient snapshot socket timeout'));
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
   expect(screen.getByText('Background disconnected')).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
@@ -80,7 +81,10 @@ it('applies a fast session result without waiting for slow journal reads or over
   expect(api.snapshot).toHaveBeenCalledTimes(1);
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
-  expect(api.snapshot).toHaveBeenCalledTimes(2);
+  expect(api.events).toHaveBeenCalledTimes(2);
+  expect(api.snapshot).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(api.events).toHaveBeenCalledTimes(2); // The cursor read is still in flight.
 });
 
 it('replaces a pinned stale journal cursor when the daemon snapshot has rewound', async () => {
