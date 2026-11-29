@@ -22,6 +22,14 @@ The uploaded style reference contains internal site provenance. Only reusable vi
 - Capabilities is a secondary page: concise connection and Skill/MCP rows. Compatibility matrix, provenance, configuration diff and runtime evidence open on demand. Do not collapse configured/available/read/connected/invoked into one green switch.
 - Approvals open a focused dialog showing the exact recipient, selected data, operation and scope; retain the distinction between approval and actual execution. In-scope automation must not gain new confirmation steps just because this UI exists.
 
+## 多 Agent 协作与普通任务启动
+
+AgentBaton 是开发者日常使用的多 Agent 协作工具。通过项目复用 Skill、MCP 和执行配置，让合适的 Agent 带着所需工具开始工作，并在任务中共享进展、产物和交接信息。
+
+- 普通任务优先带入项目已有且可用的配置。启动前显示本次使用的 Agent、工作区、Skill 和 MCP，给出一个明确的开始动作。配置有歧义、缺失或不可用时，只要求用户处理影响启动的那一项。
+- 把通常需要用户表达的意图放在任务动作上。后台记录用户确认与实际使用的范围，供恢复和追溯。用户日常从任务发起工作；给新的数据接收方发送内容、扩大写入范围或授予后台自主委派时，在相应操作旁展示具体变化并请求确认。
+- 普通任务的调度设置保留「并发数上限」，默认 5。移除「最多尝试次数」和「执行时长上限」这两项普通任务限制。异常退出、卡住和结果未知通过可观察的故障处理与恢复机制改进。
+
 ## Visual tokens from design.md
 
 Use shared CSS/theme tokens, not per-component approximations:
