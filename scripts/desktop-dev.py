@@ -16,12 +16,69 @@ import subprocess
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parent.parent
-DESKTOP = ROOT / "apps/desktop"
-KEY = hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]
-STATE = ROOT / "artifacts/desktop-dev"
-# AF_UNIX paths must fit macOS' 104-byte sun_path, even in long worktrees.
-CONTROL = Path("/tmp").resolve() / f"ab-dev-{os.getuid()}-{KEY}"
+SCRIPT = Path(__file__).resolve()
+SCRIPT_ROOT = SCRIPT.parent.parent
+DEFAULT_BRANCH = "collab/local-development"
+
+
+def configure_checkout(root):
+    global ROOT, DESKTOP, KEY, STATE, CONTROL
+    ROOT = root
+    DESKTOP = ROOT / "apps/desktop"
+    KEY = hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]
+    STATE = ROOT / "artifacts/desktop-dev"
+    # AF_UNIX paths must fit macOS' 104-byte sun_path, even in long worktrees.
+    CONTROL = Path("/tmp").resolve() / f"ab-dev-{os.getuid()}-{KEY}"
+
+
+configure_checkout(SCRIPT_ROOT)
+
+
+def git_output(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args])
+
+
+def checked_out_ref(root):
+    result = subprocess.run(["git", "-C", str(root), "symbolic-ref", "--quiet", "HEAD"],
+                            check=False, stdout=subprocess.PIPE)
+    if result.returncode not in (0, 1):
+        result.check_returncode()
+    return result.stdout.rstrip(b"\n")
+
+
+def git_common_dir(root):
+    path = git_output(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(os.fsdecode(path[:-1])).resolve()
+
+
+def select_checkout(branch):
+    ref = f"refs/heads/{branch}"
+    if subprocess.run(["git", "check-ref-format", ref], check=False).returncode:
+        raise RuntimeError(f"Invalid local branch name: {branch!r}")
+    expected = os.fsencode(ref)
+    current = checked_out_ref(SCRIPT_ROOT)
+    if current == expected:
+        return SCRIPT_ROOT
+
+    # Git quotes unusual paths in the line-oriented format. NUL records keep
+    # worktree paths with spaces or newlines intact.
+    records = git_output(SCRIPT_ROOT, "worktree", "list", "--porcelain", "-z")
+    common = git_common_dir(SCRIPT_ROOT)
+    matches = []
+    for record in records.split(b"\0\0"):
+        path, *fields = record.split(b"\0")
+        if b"branch " + expected in fields and path.startswith(b"worktree "):
+            candidate = Path(os.fsdecode(path[len(b"worktree "):]))
+            if ((candidate / ".git").exists() and git_common_dir(candidate) == common
+                    and checked_out_ref(candidate) == expected):
+                matches.append(candidate.resolve())
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise RuntimeError(f"Branch {branch!r} is checked out in multiple worktrees")
+    actual = os.fsdecode(current) if current else "detached HEAD"
+    raise RuntimeError(f"No checked-out worktree for {branch!r} (current: {actual}). "
+                       "Check it out in a worktree or pass --branch with a checked-out local branch.")
 
 
 def private_directory(path):
@@ -45,9 +102,9 @@ def environment():
     return env
 
 
-def command(argv, *, cwd=ROOT, env=None):
+def command(argv, *, cwd=None, env=None):
     print("+ " + " ".join(map(str, argv)), flush=True)
-    return subprocess.run(argv, cwd=cwd, env=env, check=True)
+    return subprocess.run(argv, cwd=ROOT if cwd is None else cwd, env=env, check=True)
 
 
 def metadata(manifest, env):
@@ -202,7 +259,10 @@ def terminate(children):
         child.wait()
 
 
-def supervise():
+def supervise(branch):
+    if checked_out_ref(ROOT) != os.fsencode(f"refs/heads/{branch}"):
+        raise RuntimeError(f"Worktree {ROOT} no longer has branch {branch!r} checked out")
+    commit = git_output(ROOT, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
     private_directory(CONTROL)
     STATE.mkdir(parents=True, exist_ok=True)
     with (CONTROL / "lock").open("a") as lock:
@@ -211,6 +271,7 @@ def supervise():
         except BlockingIOError:
             print("Development session already running", flush=True)
             return 1
+        print(f"Desktop development branch {branch} ({commit[:12]}) in {ROOT}", flush=True)
         path = CONTROL / "control.sock"
         path.unlink(missing_ok=True)  # stale socket, only after exclusive lock
         children = []
@@ -242,7 +303,8 @@ def supervise():
                         stopping = True
                     client.sendall(json.dumps({"phase": phase, "pid": os.getpid(),
                         "url": f"http://127.0.0.1:{port}", "runtime": env["BATON_RUNTIME_DIR"],
-                        "log": str(STATE / "dev.log")}).encode())
+                        "log": str(STATE / "dev.log"), "branch": branch, "commit": commit,
+                        "worktree": str(ROOT)}).encode())
 
             def spawn(argv, cwd=ROOT):
                 child = OwnedProcess(argv, cwd, env)
@@ -263,9 +325,10 @@ def supervise():
             try:
                 available_port(port)
                 # Setup/build stay interruptible through the same control socket.
-                if not wait_stage(spawn([sys.executable, __file__, "setup"])):
+                helper = str(ROOT / "scripts/desktop-dev.py")
+                if not wait_stage(spawn([sys.executable, helper, "setup"])):
                     return 0
-                if not wait_stage(spawn([sys.executable, __file__, "prepare"])):
+                if not wait_stage(spawn([sys.executable, helper, "prepare"])):
                     return 0
                 core = Path(metadata(ROOT / "Cargo.toml", env)["target_directory"]) / "debug"
                 daemon = spawn([str(core / "batond")])
@@ -304,9 +367,15 @@ def main():
     parser = argparse.ArgumentParser(description="AgentBaton native development preview")
     parser.add_argument("action", nargs="?", default="start", choices=[
         "start", "stop", "restart", "status", "logs", "dev", "setup", "prepare", "_supervise"])
+    parser.add_argument("--branch", metavar="NAME",
+                        help=f"local branch for the development session (default: {DEFAULT_BRANCH})")
     args = parser.parse_args()
+    branch = args.branch if args.branch is not None else DEFAULT_BRANCH
     if args.action == "_supervise":
-        return supervise()
+        configure_checkout(Path.cwd().resolve())
+        return supervise(branch)
+    if args.action in ("setup", "prepare") and args.branch is not None:
+        parser.error(f"{args.action} runs in the script's worktree and does not accept --branch")
     if args.action == "prepare":
         # Raw Tauri runs preserve their selected Cargo configuration/cache.
         prepare(os.environ.copy())
@@ -315,6 +384,14 @@ def main():
         STATE.mkdir(parents=True, exist_ok=True)
         setup(environment())
         return 0
+    checkout = select_checkout(branch)
+    if args.action in ("dev", "start", "restart") and os.environ.get("BATON_RUNTIME_DIR"):
+        # collab.sh run sets cwd and supplies that worktree's cache and runtime.
+        caller_cache = os.environ.get("CARGO_TARGET_DIR")
+        if caller_cache != str(checkout / "target") and caller_cache in (
+                str(Path.cwd().resolve() / "target"), str(SCRIPT_ROOT / "target")):
+            raise RuntimeError(f"Run collab.sh from the selected worktree: {checkout}")
+    configure_checkout(checkout)
     if args.action == "logs":
         if not (STATE / "dev.log").exists():
             print("No development log yet. Run desktop-dev.sh start.")
@@ -347,20 +424,24 @@ def main():
               "Development session is busy/stopping (control unavailable)." if busy() else
               "Development session is stopped.")
         return 0
-    if running():
-        print(json.dumps(running(), indent=2))
+    current = running()
+    if current:
+        if current.get("branch") != branch:
+            raise RuntimeError("The running session does not report the selected branch. "
+                               "Run restart to start a verified session for this branch.")
+        print(json.dumps(current, indent=2))
         return 0
     if busy():
         raise RuntimeError("Development session is busy/stopping; wait for confirmed stop")
     if platform.system() == "Darwin" and platform.machine() != "arm64":
         raise RuntimeError("macOS development is supported on native Apple Silicon only")
     if args.action == "dev":
-        return supervise()
+        return supervise(branch)
     STATE.mkdir(parents=True, exist_ok=True)
     with (STATE / "dev.log").open("a") as log:
         log.write(f"\n--- dev start {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
         log.flush()
-        worker = subprocess.Popen([sys.executable, __file__, "_supervise"], cwd=ROOT,
+        worker = subprocess.Popen([sys.executable, str(SCRIPT), "_supervise", "--branch", branch], cwd=ROOT,
             env=environment(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
             start_new_session=True)
     deadline = time.monotonic() + 5

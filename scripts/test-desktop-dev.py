@@ -98,6 +98,10 @@ class Lifecycle(unittest.TestCase):
         (self.root / "apps/desktop").mkdir(parents=True)
         (self.root / "apps/desktop/package-lock.json").write_text("{}")
         shutil.copy2(Path(__file__).with_name("desktop-dev.py"), self.root / "scripts/desktop-dev.py")
+        self.git("init", "--quiet", "--initial-branch", DEV.DEFAULT_BRANCH)
+        self.git("add", "scripts", "apps")
+        self.git("-c", "user.name=Dev Test", "-c", "user.email=test@example.invalid",
+                 "commit", "--quiet", "-m", "Development helper fixture")
         self.bin = self.root / "fakebin"
         self.bin.mkdir()
         fake = self.bin / "tool"
@@ -138,8 +142,20 @@ elif tool == 'npm':
             sock.bind(("127.0.0.1", 0))
             self.env["BATON_DEV_PORT"] = str(sock.getsockname()[1])
 
-    def cli(self, action, check=True):
-        return subprocess.run([sys.executable, str(self.root / "scripts/desktop-dev.py"), action],
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.root), *args], text=True).strip()
+
+    def other_checkout(self):
+        other = self.root / "another worktree\nwith spaces"
+        self.git("worktree", "add", "--quiet", "-b", "feature", str(other))
+        return other
+
+    def argv(self, action, *args, script_root=None):
+        return [sys.executable, str((script_root or self.root) / "scripts/desktop-dev.py"),
+                action, *args]
+
+    def cli(self, action, *args, script_root=None, check=True):
+        return subprocess.run(self.argv(action, *args, script_root=script_root),
             cwd="/", env=self.env, capture_output=True, text=True, timeout=30, check=check)
 
     def wait_for(self, predicate):
@@ -148,11 +164,76 @@ elif tool == 'npm':
             if predicate():
                 return
             time.sleep(0.1)
-        self.fail("condition timed out: " + (self.root / "artifacts/desktop-dev/dev.log").read_text())
+        log = self.root / "artifacts/desktop-dev/dev.log"
+        self.fail("condition timed out: " + (log.read_text() if log.exists() else "no background log"))
 
     def tearDown(self):
         self.cli("stop", check=False)
         self.temporary.cleanup()
+
+    def test_dev_from_another_worktree_uses_default_branch(self):
+        other = self.other_checkout()
+        with subprocess.Popen(self.argv("dev", script_root=other), cwd="/", env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as dev:
+            try:
+                self.wait_for(lambda: (self.root / "ui.pid").exists())
+                status = json.loads(self.cli("status", script_root=other).stdout)
+                self.assertEqual(status["branch"], DEV.DEFAULT_BRANCH)
+                self.assertEqual(status["worktree"], str(self.root))
+                self.assertEqual(status["commit"], self.git("rev-parse", "HEAD"))
+                self.assertFalse((other / "ui.pid").exists())
+            finally:
+                self.cli("stop", script_root=other)
+                out, _ = dev.communicate(timeout=15)
+            self.assertEqual(dev.returncode, 0, out)
+        self.assertEqual(self.git("-C", str(other), "branch", "--show-current"), "feature")
+
+    def test_explicit_branch_targets_its_own_background_session(self):
+        other = self.other_checkout()
+        try:
+            self.cli("start", "--branch", "feature")
+            self.wait_for(lambda: (other / "ui.pid").exists())
+            status = json.loads(self.cli("status", "--branch", "feature").stdout)
+            self.assertEqual(status["branch"], "feature")
+            self.assertEqual(status["worktree"], str(other))
+            self.assertIn("stopped", self.cli("status").stdout)
+        finally:
+            self.cli("stop", "--branch", "feature")
+
+    def test_unchecked_out_branch_refuses_before_starting(self):
+        self.git("branch", "feature")
+        result = self.cli("dev", "--branch", "feature", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No checked-out worktree for 'feature'", result.stderr)
+        self.git("switch", "--quiet", "--detach")
+        result = self.cli("dev", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(DEV.DEFAULT_BRANCH, result.stderr)
+        self.assertIn("detached HEAD", result.stderr)
+        self.assertFalse((self.root / "artifacts/desktop-dev").exists())
+
+    def test_cross_worktree_start_refuses_caller_collab_runtime(self):
+        other = self.other_checkout()
+        self.env["CARGO_TARGET_DIR"] = str(other / "target")
+        self.env["BATON_RUNTIME_DIR"] = str(other / "runtime")
+        result = self.cli("dev", script_root=other, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"Run collab.sh from the selected worktree: {self.root}", result.stderr)
+        absolute_helper = subprocess.run(self.argv("dev"), cwd=other, env=self.env,
+                                         capture_output=True, text=True, timeout=5)
+        self.assertEqual(absolute_helper.returncode, 1)
+        self.assertIn(f"Run collab.sh from the selected worktree: {self.root}", absolute_helper.stderr)
+        self.assertFalse((self.root / "artifacts/desktop-dev").exists())
+
+    def test_stale_worktree_path_does_not_select_another_repository(self):
+        other = self.other_checkout()
+        other.rename(self.root / "moved worktree")
+        other.mkdir()
+        self.git("-C", str(other), "init", "--quiet", "--initial-branch", "feature")
+        result = self.cli("dev", "--branch", "feature", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No checked-out worktree for 'feature'", result.stderr)
+        self.assertFalse((other / "artifacts/desktop-dev").exists())
 
     def test_start_idempotent_restart_and_stop_preserve_unrelated_process(self):
         unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
