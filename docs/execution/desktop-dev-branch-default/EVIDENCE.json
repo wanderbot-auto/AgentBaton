@@ -1,0 +1,30 @@
+{
+  "base_commit": "fb1fbe14364f887f69e80cd9308e9fc96f250ea0",
+  "tested_commit": "801169a565e56f2bd0c1d82a34cc1aabab0e8384",
+  "target": "refs/heads/collab/local-development",
+  "platform": "macOS 26.6.1 (25G76), Apple Silicon arm64",
+  "git_version": "2.54.0 (Apple Git-157)",
+  "python_version": "3.14.0a7",
+  "rust_version": "1.91.1",
+  "verification": {
+    "scope_and_conflict_preview": "passed",
+    "independent_source_review": "passed",
+    "launcher_regressions": {
+      "command": "./scripts/collab.sh run -- python3 ../local-development/scripts/test-desktop-dev.py",
+      "tests": 17,
+      "exit_code": 0,
+      "fixture": "Temporary real Git worktrees and substitute build tools"
+    },
+    "native_branch_launch": {
+      "command": "./scripts/collab.sh run --native -- env -u BATON_RUNTIME_DIR -u CARGO_TARGET_DIR ./scripts/desktop-dev.sh dev",
+      "caller": "collab/desktop-dev-branch-default",
+      "selected_branch": "collab/local-development",
+      "selected_process": "local-development/target/debug/agentbaton-desktop",
+      "vite_http_status": 200,
+      "authenticated_snapshot": "passed",
+      "session_cleanup": "passed",
+      "initial_preflight": "The local integration worktree had no active task reservation for collab.sh run. The successful launch held the native lease from the registered task worktree and let desktop-dev select its own runtime and cache.",
+      "exit_code": 0
+    }
+  }
+}
