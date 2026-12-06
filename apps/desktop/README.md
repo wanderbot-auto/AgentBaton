@@ -26,6 +26,8 @@ bash scripts/desktop-dev.sh start
 
 In the desktop, choose **Settings → General → Open workspace preview**. Choose **Configuration → General → Switch to classic workspace** to return. Both entries use the same task records, settings and backend. The preview can also be selected by appending `#workspace-preview` to the local frontend URL. For layout-only checks, use `npm run dev` from this directory. Real data and operations require the Tauri desktop.
 
-To try the initial workflow, open **Capabilities → Skills → Add Skill**, select an eligible managed Codex connection, and review a local Skill folder supported by the form. The original native confirmation creates a separate named connection. Open **History** and choose the **Capabilities** event filter to inspect the recorded creation. If you open history while an operation is still pending, use its refresh button after the operation finishes.
+The One Half Dark preview uses six task columns at desktop widths and scales down to two in narrow windows. Progress shows 0% for drafts and 100% when the Core records a verified acceptance. Other tasks show an unknown indicator until a numeric value can be established. Open **Projects & workspaces** to filter cards by project or task state.
 
-See the [migration inventory](../../docs/execution/workspace-dock-preview/INVENTORY.md) for operation and state coverage.
+To try the managed Skill workflow, open **Capabilities → Skills → Add Skill**, select an eligible managed Codex connection, and review a local Skill folder supported by the form. The original native confirmation creates a separate named connection. Open **History** and choose the **Capabilities** event filter to inspect the recorded creation. If you open history while an operation is still pending, use its refresh button after the operation finishes.
+
+See the [Chrome CDP verification](../../docs/execution/ui-refinement/CHECKPOINT.md) for visual and interaction coverage and the [migration inventory](../../docs/execution/workspace-dock-preview/INVENTORY.md) for operation and state coverage.

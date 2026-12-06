@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, acknowledgeTaskMessage, DaemonError, taskAllowsExecution, type Task } from './api';
 import { sessionApi, type ManagedSession, type NamedConnection } from './session-api';
 import type { Language } from './i18n';
@@ -6,7 +6,7 @@ import { quickConversationMessages } from './quick-conversation-i18n';
 import { canvasMessages } from './canvas-i18n';
 import { groupTranscript, taskMessageText, useTaskThreadHistory } from './task-thread-history';
 
-type Props = { language: Language; connected: boolean; busy: boolean; tasks: Task[]; sessions: ManagedSession[]; connections: NamedConnection[]; uncertainSessions: Set<string>; onUncertain: (id:string)=>void; onBusy:(busy:boolean)=>void; refresh:()=>Promise<void>; summary:string; summaryProject?:string; onSummary:(text:string,projectId?:string)=>void; onConvert:(summary:string,projectId?:string)=>void };
+type Props = { workspace?: boolean; standalone?: ReactNode; language: Language; connected: boolean; busy: boolean; tasks: Task[]; sessions: ManagedSession[]; connections: NamedConnection[]; uncertainSessions: Set<string>; onUncertain: (id:string)=>void; onBusy:(busy:boolean)=>void; refresh:()=>Promise<void>; summary:string; summaryProject?:string; onSummary:(text:string,projectId?:string)=>void; onConvert:(summary:string,projectId?:string)=>void };
 const fits = (text:string) => text.length <= 8192 && new TextEncoder().encode(text).length <= 8192;
 const sameSession = (a:ManagedSession,b:ManagedSession) => ['id','task_id','project_id','workspace_id','connection_id','grant_id'].every(key => a[key as keyof ManagedSession] === b[key as keyof ManagedSession]);
 export function QuickConversation(props: Props) {
@@ -61,13 +61,20 @@ export function QuickConversation(props: Props) {
     props.onSummary(summary,session.project_id); setError('');
   }
   const choices = sessions.filter(s => tasks.some(row => row.id === s.task_id));
-  return <section className="quick-thread">
+  return <section className={`quick-thread${props.workspace ? " workspace-quick-thread" : ""}`}>
     <h1>{t.title}</h1>
+    <div className={props.workspace ? "workspace-quick-session" : undefined}>
     {!!choices.length && <label>{t.choose}<select value={id} disabled={props.busy} onChange={event => {
       setId(event.target.value); setText(''); setChosen(new Map()); setIncludeGoal(false); setFresh(null); setSelecting(false);
     }}><option value="">{t.placeholder}</option>{choices.map(s => <option key={s.id} value={s.id}>
       {tasks.find(row => row.id === s.task_id)?.goal} · {connections.find(row => row.id === s.connection_id)?.name ?? c.unavailable}
     </option>)}</select></label>}
+    {props.workspace && <>
+      {!choices.length && <p className="workspace-empty">{t.placeholder}</p>}
+      {props.standalone}
+    </>}
+    </div>
+    <div className={props.workspace ? "workspace-quick-main" : undefined}>
     {session && <>
       <div className="conversation-tools">
         {history.before !== null && <button type="button" disabled={!connected || history.loading} onClick={history.loadEarlier}>{c.olderMessages}</button>}
@@ -81,7 +88,9 @@ export function QuickConversation(props: Props) {
       {history.ready && !conversation.length && <p>{c.noMessages}</p>}
       <ol className="transcript">{conversation.map(({first, user, text: body, parts}) =>
         <li key={first.event_id}>
-          <header><strong>{user ? t.user : t.agent}</strong></header>
+          <header><strong>{user ? t.user : props.workspace ? connection?.name ?? t.agent : t.agent}</strong>
+            {props.workspace && <time dateTime={first.occurred_at}>{new Date(first.occurred_at).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time>}
+          </header>
           {selecting ? parts.map(event => {
             const excerpt = `${user ? t.user : t.agent}: ${taskMessageText(event)}`;
             return <label key={event.event_id}><input type="checkbox" checked={chosen.has(event.event_id)} onChange={change => {
@@ -107,5 +116,6 @@ export function QuickConversation(props: Props) {
       {!fits(props.summary) && <p role="alert">{t.tooLong}</p>}
       <button type="button" className="primary" disabled={props.busy||!connected||!props.summary.trim()||!fits(props.summary)} onClick={()=>props.onConvert(props.summary,props.summaryProject)}>{t.convert}</button>
     </details>
+    </div>
   </section>;
 }

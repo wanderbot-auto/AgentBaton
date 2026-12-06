@@ -74,7 +74,8 @@ it('re-reads journal events on entry and shows the connection and the underlying
   await user.click(screen.getByRole('button', { name: 'History' }));
   const history = within(screen.getByRole('dialog', { name: 'History' }));
   const entry = await history.findByText('Managed Skill connection recorded');
-  await user.selectOptions(history.getByLabelText('Event type'), 'capabilities');
+  await user.click(history.getByRole('button', { name: 'Capabilities' }));
+  expect(history.getByRole('button', { name: 'Capabilities' })).toHaveAttribute('aria-pressed', 'true');
   expect(history.getByText(derived.name)).toBeVisible();
   await user.click(entry);
   expect(history.getByText(skillEvent.kind)).toBeVisible();
@@ -110,6 +111,11 @@ it('keeps task shortcuts and stores the real language setting', async () => {
   expect(screen.getByTestId('goal-input')).toHaveFocus();
   await user.type(screen.getByTestId('goal-input'), 'A draft to keep');
   await user.click(screen.getByRole('button', { name: 'Configuration' }));
+  const specifications = screen.getByRole('button', { name: 'View specifications' });
+  await user.click(specifications);
+  expect(screen.getByRole('dialog', { name: 'Interface specifications' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(specifications).toHaveFocus();
   await user.selectOptions(screen.getByLabelText('Language'), 'zh');
   expect(await screen.findByRole('dialog', { name: '配置' })).toBeVisible();
   expect(localStorage.getItem('agentbaton.language')).toBe('zh');
@@ -128,4 +134,22 @@ it('focuses the new-task input when the daemon finishes connecting', async () =>
   expect(screen.queryByTestId('goal-input')).toBeNull();
   await act(async () => connected());
   expect(await screen.findByTestId('goal-input')).toHaveFocus();
+});
+
+it('shows observed state without inventing a running task percentage', async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.snapshot).mockResolvedValue({
+    tasks: [task, { ...task, id: 'active-task', goal: 'Check the ongoing task', state: 'running' }],
+    sequence: 1, api_version: 1, database_schema_version: 19,
+  });
+  render(<App workspacePreview />);
+  const draft = await screen.findByRole('button', { name: /Review the working draft.*0%/ });
+  const active = screen.getByRole('button', { name: /Check the ongoing task.*Unknown/ });
+  expect(within(draft).getByText('0%')).toBeVisible();
+  expect(within(active).getByText('—')).toBeVisible();
+  await user.click(draft);
+  expect(screen.getByRole('heading', { name: task.goal })).toHaveFocus();
+  expect(within(screen.getByRole('complementary', { name: 'Task overview' })).getByText('0%')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Back to tasks' }));
+  expect(screen.getByRole('button', { name: /Review the working draft.*0%/ })).toHaveFocus();
 });
