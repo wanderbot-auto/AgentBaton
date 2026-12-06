@@ -8,7 +8,7 @@ import unittest
 
 import yaml
 from tests.infrastructure import test_background_service_native_smoke_source as BG
-from tests.infrastructure.macos_ci_partition_source_fixture import normalize_partitioned_workflow
+from tests.infrastructure.macos_ci_partition_source_fixture import normalize_partitioned_workflow, workflow_before_settings_removal
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE_PRODUCT_SHA256 = '4b7543d61e8846248e1b7474ff6fe15d64068612fadbd44f6fe7585933a3378d'
@@ -128,6 +128,7 @@ PRIVATE_BROWSER_BUILD_STEP_SHA256 = '30ec3a29323f835e235254015eadf8375b4e9e9f1b1
 
 def strip_private_browser_python(text):
     """Reverse only the complete pinned browser dependency step's one command."""
+    text = workflow_before_settings_removal(text)
     if BG.BG_STEP_NAME in text:
         text = BG.strip_background_native_smoke_layer(text)
     headers = list(re.finditer(r'^      - .*\n', text, re.MULTILINE))
@@ -265,6 +266,7 @@ CONVERSATION_SCHEMA18_SITES = (
 )
 
 def strip_conversation_schema18(text):
+    text = workflow_before_settings_removal(text)
     if BG.BG_STEP_NAME in text:
         text = BG.strip_background_native_smoke_layer(text)
     for current, historical in CONVERSATION_SCHEMA18_SITES:

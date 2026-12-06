@@ -11,6 +11,7 @@ import yaml
 from tests.infrastructure.macos_ci_partition_source_fixture import (
     LOCKED_PACKAGE_SHA256, PACKAGE_SHA256, PARTITION_SHA256, PREFLIGHT_SHA256, RUST_OUTER_TIMEOUT_SHA256,
     assert_action_inventory, digest, restore_partitioned_workflow,
+    workflow_before_settings_removal,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,12 +46,13 @@ class WorkflowCredentialIsolationTests(unittest.TestCase):
         product = (directory / PRODUCT).read_bytes().decode()
         environment = (directory / PREFLIGHT).read_bytes().decode()
         restore_partitioned_workflow(product)
+        product_pin = digest(workflow_before_settings_removal(product))
         if digest(environment) != PREFLIGHT_SHA256:
             raise ValueError('Unknown complete Environment workflow')
         cls.workflow_pins = assert_action_inventory(
             yaml.load(product, Loader=yaml.BaseLoader), yaml.load(environment, Loader=yaml.BaseLoader),
-            partitioned=digest(product) == PARTITION_SHA256,
-            package_partitioned=digest(product) in (PACKAGE_SHA256, RUST_OUTER_TIMEOUT_SHA256, LOCKED_PACKAGE_SHA256),
+            partitioned=product_pin == PARTITION_SHA256,
+            package_partitioned=product_pin in (PACKAGE_SHA256, RUST_OUTER_TIMEOUT_SHA256, LOCKED_PACKAGE_SHA256),
         )
 
     def setUp(self):
