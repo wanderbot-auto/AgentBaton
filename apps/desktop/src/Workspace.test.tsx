@@ -103,9 +103,19 @@ it('switches the document palette with keyboard and persists it across workspace
   const user = userEvent.setup();
   const app = render(<App />);
   await user.click(await screen.findByRole('button', { name: 'Configuration' }));
+  const configuration = screen.getByRole('dialog', { name: 'Configuration' });
+  expect(configuration.querySelectorAll('.workspace-settings > div')).toHaveLength(2);
+  expect(within(configuration).getByLabelText('Language')).toBeVisible();
+  expect(within(configuration).getByRole('button', { name: 'Background' })).toBeVisible();
   const appearance = within(screen.getByRole('radiogroup', { name: 'Appearance' }));
   const names = ['One Half Dark', '0x96f', 'Gruvbox Dark', 'Catppuccin Latte'];
-  expect(appearance.getAllByRole('radio')).toHaveLength(names.length);
+  const choices = appearance.getAllByRole('radio');
+  expect(choices).toHaveLength(names.length);
+  for (const choice of choices) {
+    const preview = choice.closest('label')?.querySelector('.workspace-theme-preview');
+    expect(preview?.children).toHaveLength(1);
+    expect(preview?.firstElementChild).toHaveClass('workspace-theme-preview-task');
+  }
   expect(appearance.getByRole('radio', { name: names[0] })).toBeChecked();
   expect(document.documentElement).toHaveAttribute('data-workspace-theme', 'one-half-dark');
 
@@ -120,9 +130,11 @@ it('switches the document palette with keyboard and persists it across workspace
     expect(localStorage.getItem('agentbaton.theme')).toBe(id);
   }
 
-  await user.click(screen.getByRole('button', { name: 'View specifications' }));
-  const specifications = screen.getByRole('dialog', { name: 'Interface specifications' });
-  expect(document.documentElement.contains(specifications)).toBe(true);
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: 'Projects & workspaces' }));
+  const projects = screen.getByRole('dialog', { name: 'Projects & workspaces' });
+  expect(document.body).toContainElement(projects);
+  expect(projects.closest('[data-workspace-theme]')).toBe(document.documentElement);
   expect(document.documentElement).toHaveAttribute('data-workspace-theme', 'catppuccin-latte');
   app.unmount();
 
@@ -151,12 +163,12 @@ it('keeps task shortcuts and stores the real language setting', async () => {
   expect(screen.getByLabelText('Task goal')).toHaveFocus();
   await user.type(screen.getByLabelText('Task goal'), 'A draft to keep');
   await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('button', { name: 'Configuration' }));
-  const specifications = screen.getByRole('button', { name: 'View specifications' });
-  await user.click(specifications);
-  expect(screen.getByRole('dialog', { name: 'Interface specifications' })).toBeVisible();
+  const projects = screen.getByRole('button', { name: 'Projects & workspaces' });
+  await user.click(projects);
+  expect(screen.getByRole('dialog', { name: 'Projects & workspaces' })).toBeVisible();
   await user.keyboard('{Escape}');
-  expect(specifications).toHaveFocus();
+  expect(projects).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Configuration' }));
   await user.selectOptions(screen.getByLabelText('Language'), 'zh');
   expect(await screen.findByRole('dialog', { name: '配置' })).toBeVisible();
   expect(localStorage.getItem('agentbaton.language')).toBe('zh');
