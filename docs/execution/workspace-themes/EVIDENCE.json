@@ -25,5 +25,41 @@
     "report": "artifacts/theme-browser/evidence.json",
     "report_sha256": "56293773d8202063ba745bcfcce48a56ef5e6982a11e0f5a9639d64b687bc4e0"
   },
-  "native_acceptance": "integration verification"
+  "native_acceptance": {
+    "result": "passed",
+    "commit": "46ab53e4853fc803fac7dd6ab5e6f6aca06d30a2",
+    "architecture": "aarch64",
+    "dimension": "real_native_webview_production_invoke_private_daemon"
+  },
+  "independent_cdp": {
+    "result": "passed",
+    "product_commit": "46ab53e4853fc803fac7dd6ab5e6f6aca06d30a2",
+    "browser": "149.0.7827.55",
+    "themes": [
+      "One Half Dark",
+      "0x96f",
+      "Gruvbox Dark",
+      "Catppuccin Latte"
+    ],
+    "viewports": [
+      1440,
+      390
+    ],
+    "real_task_count": 6,
+    "persistence": "localStorage through page reload",
+    "invalid_storage_fallback": "One Half Dark",
+    "default_computed_home_parity": true
+  },
+  "evidence_sha256": {
+    "live-cdp.json": "eaf28e5e62bcb5d9ce6cb492166002291d9c2ee0aa8e9b82ae71245f82c1bd64",
+    "default-baseline.png": "dbc7481e1fc304760314ba0408fe6a0eca106c850b95e4db17bc18f84bfb58e0",
+    "one-half-dark-home.png": "af4f84ad63708df7ee4ded64cdd668cb895669ddf9ecb92fd4ad8dfc4820812e",
+    "0x96f-home.png": "347e2cbc9745465a6454f337eab3ecc5844dc06159dec7d08740b6b9a7a2be3a",
+    "gruvbox-dark-home.png": "5a4cb01b0288ff6270155335a1ec47332dbc8fe957be38e4ed131bb7e85ba7f1",
+    "catppuccin-latte-home.png": "1e06ecb251fead780223e1f6169b75803894c48f572bd41ff9ac27af73f0140d",
+    "catppuccin-latte-appearance.png": "a14cc414ede379df3918d877b3f00b2a040e8f7a751cdd431c9ee7db777baa1e",
+    "catppuccin-latte-guide.png": "4b270351ebbe5cb8d0e06f2f34a3f9b0b4d7ac52d389fd6761956da3c1611ce4",
+    "native/native-smoke.json": "f3a46fd37c011b79decf2d191e85202a7c5858a22541415a9c24d2bb10fdaec8",
+    "native/native-runner.json": "420778039d52fa4b7d743caaa832b6d26957a1b5578e61c7c8345fb65130a2b0"
+  }
 }
