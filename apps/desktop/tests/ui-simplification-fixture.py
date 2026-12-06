@@ -27,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[3]
 VIEWPORT = {"width": 1440, "height": 920}
 READS = {
     "system_snapshot": "system.snapshot",
-    "background_status": "system.background",
     "events_subscribe": "events.subscribe",
     "connection_inspect": "connections.inspect",
     "connection_probe_get": "connection_probe.get",
@@ -200,7 +199,7 @@ def install(context, url, runtime, reads, disconnected, language):
         if request.request.url == url + "/__fixture_read":
             body = request.request.post_data_json
             command, args = body["command"], body["args"]
-            if command == "client_recovery_list":
+            if command == "managed_creation_pending" and args in ({"kind": "managed_skill"}, {"kind": "managed_mcp"}):
                 # The browser has no native marker directory.
                 response = {"result": {"entries": []}, "warnings": []}
             elif command not in READS:

@@ -83,9 +83,3 @@ debug = 1
 [profile.dev.package.rusqlite]
 opt-level = 2
 debug = 1
-
-# Private generated-tree registration IPC; never enabled in application bundles.
-[[bin]]
-name = "agentbaton-native-background-service-smoke"
-path = "src/bin/native_background_service_smoke.rs"
-required-features = ["native-smoke"]

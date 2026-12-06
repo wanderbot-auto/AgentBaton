@@ -106,7 +106,9 @@ it('switches the document palette with keyboard and persists it across workspace
   const configuration = screen.getByRole('dialog', { name: 'Configuration' });
   expect(configuration.querySelectorAll('.workspace-settings > div')).toHaveLength(2);
   expect(within(configuration).getByLabelText('Language')).toBeVisible();
-  expect(within(configuration).getByRole('button', { name: 'Background' })).toBeVisible();
+  expect(within(configuration).queryByRole('button', { name: 'Background' })).toBeNull();
+  expect(within(configuration).queryByRole('button', { name: 'Recovery' })).toBeNull();
+  expect(within(configuration).getByRole('button', { name: 'Hosts' })).toBeVisible();
   const appearance = within(screen.getByRole('radiogroup', { name: 'Appearance' }));
   const names = ['One Half Dark', '0x96f', 'Gruvbox Dark', 'Catppuccin Latte'];
   const choices = appearance.getAllByRole('radio');

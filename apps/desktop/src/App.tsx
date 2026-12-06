@@ -8,13 +8,10 @@ import { TaskExperienceProposal } from './TaskExperienceProposal';
 import { Connections } from './Connections';
 import { ManagedSkills } from './ManagedSkills';
 import { ManagedMcps } from './ManagedMcps';
-import { BackgroundService } from './BackgroundService';
-import {RecoveryCenter,RecoveryBanner,useRecoveryCenter} from './RecoveryCenter';
 import { ManagedSessions, sessionEventText } from './ManagedSessions';
 import { sessionApi, type ManagedSession, type NamedConnection } from './session-api';
 import { sessionMessages } from './session-i18n';
 import { ContextDialog } from './ContextDialog';
-import { BackgroundServiceSettings } from './BackgroundServiceSettings';
 import { Hosts, useHostRegistrationSession } from './Hosts';
 import { ArtifactValidation } from './ArtifactValidation';
 import { DataContractValidation } from './DataContractValidation';
@@ -85,14 +82,12 @@ export function App() {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [historyFilter, setHistoryFilter] = useState<JournalFilter>('all');
   const [panel, setWorkspacePanel] = useState<WorkspacePanel | null>(null);
-  const [returnToCapabilities, setReturnToCapabilities] = useState(false);
   const panelOpener = useRef<HTMLElement | null>(null);
   const workspaceCopy = language === 'zh'
     ? { workspace: '任务工作区', tools: '工作区工具', settings: '配置', loading: '正在读取历史…', historyError: '无法读取最新历史。', categories: '能力类别', sections: '配置类别' }
     : { workspace: 'Task workspace', tools: 'Workspace tools', settings: 'Configuration', loading: 'Loading history…', historyError: 'Could not load the latest history.', categories: 'Capability category', sections: 'Configuration section' };
   const [capability, setCapability] = useState<'connections' | 'skills' | 'mcp'>('connections');
-  const [settingsSection, setSettingsSection] = useState<'general' | 'background' | 'recovery' | 'hosts'>('general');
-  const recovery=useRecoveryCenter(panel === 'settings');
+  const [settingsSection, setSettingsSection] = useState<'general' | 'hosts'>('general');
   const hostRegistration = useHostRegistrationSession();
   const [taskIntent,setTaskIntent] = useState<{taskId:string;projectId:string|undefined;action:TaskAction;key:string;guided?:boolean;goalRun?:GoalRunTarget}|null>(null);
   const [detailsTaskId,setDetailsTaskId]=useState<string>();
@@ -227,15 +222,7 @@ export function App() {
   const taskPhase = selected && (observedState(selected) === 'outcome_unknown' ? 'outcome_unknown' : runBrief?.state ?? selected.state);
   const needsRecovery = taskPhase === 'outcome_unknown' || uncertainTaskSend;
   const canCompose = !!readySession && !needsRecovery && (taskPhase === 'draft' || taskPhase === 'running');
-  function openRecovery() {
-    setReturnToCapabilities(panel === 'capabilities');
-    setSettingsSection('recovery');
-    openWorkspacePanel('settings');
-  }
-  const closeWorkspacePanel = useCallback(() => {
-    setWorkspacePanel(returnToCapabilities ? 'capabilities' : null);
-    setReturnToCapabilities(false);
-  }, [returnToCapabilities]);
+  const closeWorkspacePanel = useCallback(() => setWorkspacePanel(null), []);
   const refresh = useCallback(async (silent = false) => {
     const request = ++refreshSequence.current;
     setTasksFresh(false); setSessionsFresh(false); setEventsFresh(false); setEventRead('loading');
@@ -474,7 +461,6 @@ export function App() {
       return;
     }
     panelOpener.current = null;
-    setReturnToCapabilities(false);
     setWorkspacePanel(next);
     if (next === 'history') {
       setHistoryFilter('all');
@@ -561,7 +547,6 @@ export function App() {
       {(['connections', 'skills', 'mcp'] as const).map(section => <button key={section} type="button" aria-pressed={capability === section} onClick={() => setCapability(section)}>{c.sections[section]}</button>)}
     </div>;
   const capabilityContent = <>
-    {panel === 'capabilities' && <RecoveryBanner language={language} controller={recovery} onOpen={openRecovery} />}
     {status === 'connecting' && <p role="status">{t.connecting}</p>}
     {status === 'disconnected' && <p role="status">{c.offline} <button type="button" onClick={() => void refresh()}>{t.reconnect}</button></p>}
     {capability === 'connections' && <Connections language={language} connected={status === 'connected'} compact workspace />}
@@ -589,7 +574,7 @@ export function App() {
     {eventPager}
     {earliestCursor > 0 && <button onClick={() => void loadEarlier()} disabled={busy || status !== 'connected' || eventRead === 'loading'}>{t.earlier}</button>}
   </>;
-  const settingsNav = <div className="filter-row" role="group" aria-label={workspaceCopy.sections}>{(['general','background','recovery','hosts'] as const).map(section =>
+  const settingsNav = <div className="filter-row" role="group" aria-label={workspaceCopy.sections}>{(['general','hosts'] as const).map(section =>
       <button key={section} type="button" aria-pressed={settingsSection === section} onClick={() => setSettingsSection(section)}>{c.sections[section]}</button>)}</div>;
   const languageSelect = <select id="ui-language" value={language} onChange={event => setLanguage(event.target.value as Language)}><option value="en">English</option><option value="zh">简体中文</option></select>;
   const settingsContent = <>
@@ -601,8 +586,6 @@ export function App() {
         <dd><WorkspaceAppearance theme={theme} onChange={selectTheme} previewTitle={c.themePreview} previewState={t.running} /></dd>
       </div>
     </dl>}
-    {settingsSection === 'background' && <><BackgroundService language={language} connected={status === 'connected'} /><BackgroundServiceSettings language={language} /></>}
-    {settingsSection === 'recovery' && <RecoveryCenter language={language} controller={recovery} />}
     {settingsSection === 'hosts' && <Hosts inline language={language} daemonConnected={status === 'connected'} session={hostRegistration} />}
   </>;
   return <>
@@ -619,7 +602,6 @@ export function App() {
         disabled={busy || status !== 'connected' || !tasksFresh} onClick={() => void refresh(true)}><Icon name="refresh" /></button>
       <TaskNotifications tasks={tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} /></header>
     <main className="main"><div ref={pageScroll} className={`page-scroll${showTaskComposer ? ' has-composer' : ''}`}><div className="canvas">
-      {!panel && <RecoveryBanner language={language} controller={recovery} onOpen={openRecovery} />}
       {messageRecoveryUnavailable && <p role="status">{recoveryLabels.unavailable}</p>}
       {!selected && uncertainSessions.size > recoveredMessages.length && <p role="status">{recoveryLabels.pending}</p>}
       {!selected && recoveredMessages.map(receipt => (
@@ -864,7 +846,7 @@ export function App() {
     navigationLabel={workspaceCopy.tools} closeLabel={c.close} connection={connectionStatus}
     categories={panel === 'capabilities' ? capabilityNav : panel === 'history' ? historyNav : settingsNav}
     opener={panelOpener} onToggle={toggleWorkspacePanel} onClose={closeWorkspacePanel}>
-    {(panel === 'capabilities' || returnToCapabilities) && <div hidden={panel !== 'capabilities'}>{capabilityContent}</div>}
+    {panel === 'capabilities' && capabilityContent}
     {panel === 'history' && historyContent}
     {panel === 'settings' && settingsContent}
   </WorkspaceDock>

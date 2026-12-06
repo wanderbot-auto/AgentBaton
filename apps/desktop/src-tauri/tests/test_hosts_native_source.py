@@ -31,10 +31,15 @@ class HostsNativeSourceTests(unittest.TestCase):
         )
         self.assertIn("mod hosts;", LIB)
         self.assertIn(".invoke_handler(dispatch_production)", LIB)
-        for existing in ("background_service_status", "background_service_enable",
-                         "background_service_disable", "connections_list",
-                         "client_recovery_abandon", "task_message_acknowledge"):
+        for existing in ("managed_creation_pending", "managed_creation_check",
+                         "managed_creation_status", "managed_creation_cancel",
+                         "connections_list", "task_message_acknowledge"):
             self.assertEqual(len(re.findall(rf"^ {{8}}{existing},$", commands, re.M)), 1)
+        for retired in ("background_service_status", "background_service_enable",
+                        "background_service_disable", "background_status", "background_hide_ui",
+                        "client_recovery_list", "client_recovery_get",
+                        "client_recovery_status", "client_recovery_abandon"):
+            self.assertNotRegex(commands, rf"(?m)^ {{8}}{retired},$")
 
     def test_fixed_methods_use_the_existing_private_runtime(self):
         self.assertEqual(

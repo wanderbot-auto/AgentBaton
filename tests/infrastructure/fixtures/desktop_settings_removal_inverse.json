@@ -1,0 +1,135 @@
+{
+  ".github/workflows/product.yml": {
+    "current": "1144ffb8e6fe5010a5e2523117aa10760e01527078e2a3e26674ec59464c0dcd",
+    "previous": "fe359488c4fa2eca6bd0d49707463a18701d6425a9b4e98a3989755c529a31d4",
+    "edits": [
+      [
+        63846,
+        "                  'native_factory_approval', 'native_library',\n",
+        "                  'native_factory_approval', 'native_library', 'native_registration',\n"
+      ],
+      [
+        80795,
+        "",
+        "      - name: Actual Native background registration IPC in generated private paths\n        id: native_registration\n        run: |\n          set -euo pipefail\n          cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-smoke,custom-protocol --lib background_service -- --test-threads=1\n          cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-smoke,custom-protocol --bin agentbaton-native-background-service-smoke\n          cp target/debug/batond apps/desktop/src-tauri/target/debug/batond\n          python3 scripts/native-background-service-smoke.py --binary apps/desktop/src-tauri/target/debug/agentbaton-native-background-service-smoke --daemon target/debug/batond --output artifacts/native-smoke/background-registration\n"
+      ],
+      [
+        88814,
+        "",
+        "            native_registration=${{ steps.native_registration.outcome }}\n"
+      ]
+    ]
+  },
+  "apps/desktop/src-tauri/src/lib.rs": {
+    "current": "165b1c01923309667e3d4e2ab93dc9ea546220544d75343d481c2ede4f7b1915",
+    "previous": "adf99b38e6b3a30e26fc960ec552668f5104ad238e4e02539f44b02287efd236",
+    "edits": [
+      [
+        160,
+        "use agentbaton_core::{client_recovery_journal::ManagedCreationKind, ipc};\n",
+        "use agentbaton_core::ipc;\n"
+      ],
+      [
+        430,
+        "",
+        "mod background_service;\n"
+      ],
+      [
+        539,
+        "",
+        "#[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\npub mod native_background_service_test;\n"
+      ],
+      [
+        2016,
+        "",
+        "    #[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\n    background_mode: background_service::smoke::Mode,\n"
+      ],
+      [
+        3859,
+        "",
+        "async fn background_service_status(runtime: tauri::State<'_, Runtime>) -> Result<Value, String> {\n    let directory = runtime.directory.clone();\n    #[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\n    let mode = runtime.background_mode.clone();\n    Ok(tauri::async_runtime::spawn_blocking(move || {\n        #[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\n        if let background_service::smoke::Mode::Fixture(capability) = mode {\n            return background_service::smoke::invoke(\n                capability,\n                &directory,\n                background_service::smoke::Operation::Status,\n                || background_service::status(&directory),\n            );\n        }\n        background_service::status(&directory)\n    })\n    .await\n    .unwrap_or_else(|_| background_service::observation_failed()))\n}\n#[tauri::command]\nasync fn background_service_enable(\n    window: tauri::WebviewWindow,\n    runtime: tauri::State<'_, Runtime>,\n) -> Result<Value, String> {\n    let directory = runtime.directory.clone();\n    #[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\n    let mode = runtime.background_mode.clone();\n    Ok(tauri::async_runtime::spawn_blocking(move || {\n        #[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\n        if let background_service::smoke::Mode::Fixture(capability) = mode {\n            return background_service::smoke::invoke(\n                capability,\n                &directory,\n                background_service::smoke::Operation::Enable,\n                || {\n                    background_service::change(\n                        window,\n                        directory.clone(),\n                        background_service::Action::Enable,\n                    )\n                },\n            );\n        }\n        background_service::change(window, directory, background_service::Action::Enable)\n    })\n    .await\n    .unwrap_or_else(|_| background_service::mutation_unknown()))\n}\n#[tauri::command]\nasync fn background_service_disable(\n    window: tauri::WebviewWindow,\n    runtime: tauri::State<'_, Runtime>,\n) -> Result<Value, String> {\n    let directory = runtime.directory.clone();\n    #[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\n    let mode = runtime.background_mode.clone();\n    Ok(tauri::async_runtime::spawn_blocking(move || {\n        #[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\n        if let background_service::smoke::Mode::Fixture(capability) = mode {\n            return background_service::smoke::invoke(\n                capability,\n                &directory,\n                background_service::smoke::Operation::Disable,\n                || {\n                    background_service::change(\n                        window,\n                        directory.clone(),\n                        background_service::Action::Disable,\n                    )\n                },\n            );\n        }\n        background_service::change(window, directory, background_service::Action::Disable)\n    })\n    .await\n    .unwrap_or_else(|_| background_service::mutation_unknown()))\n}\n\n#[tauri::command]\n"
+      ],
+      [
+        4063,
+        "",
+        "}\n\n#[tauri::command]\nasync fn background_status(runtime: tauri::State<'_, Runtime>) -> Result<Value, String> {\n    // Read only: an unavailable daemon is never spawned by this observer.\n    call(\n        &runtime,\n        json!({\"method\":\"system.background\",\"params\":{}}),\n        false,\n    )\n    .await\n}\n#[tauri::command]\nasync fn background_hide_ui(\n    runtime: tauri::State<'_, Runtime>,\n    window: tauri::WebviewWindow,\n    expected_instance_id: String,\n) -> Result<Value, String> {\n    let directory = runtime.directory.clone();\n    tauri::async_runtime::spawn_blocking(move || {\n        let refusal=|error:background_policy::HideFailure|json!({\"request_id\":null,\"error\":{\"code\":error.code,\"message\":error.message,\"retryable\":false,\"side_effect_state\":error.state,\"details_ref\":null},\"revision\":0,\"warnings\":[]});\n        let response=match ipc::call(&directory,json!({\"method\":\"system.background\",\"params\":{}})) {\n            Ok(value)=>value,Err(_)=>return Ok(refusal(background_policy::HideFailure::not_started(\"Cannot authenticate background status; window remains visible\".into())))\n        };\n        if let Err(error)=background_policy::status_instance(&response,Some(&expected_instance_id)) {\n            return Ok(refusal(background_policy::HideFailure::not_started(error)));\n        }\n        let (send,receive)=std::sync::mpsc::sync_channel(1);\n        let original=window.clone();let gate=std::sync::Arc::new(background_policy::HideGate::new());let queued=gate.clone();let deadline=Instant::now()+Duration::from_secs(5);\n        if let Err(error)=window.run_on_main_thread(move || {\n            if Instant::now()>=deadline {queued.expire();let _=send.send(Err(background_policy::HideFailure::not_started(\"Window hide expired before its main-thread action began\".into())));return;}\n            if !queued.begin(){return;}\n            let result=background_window::hide_main(&original);let _=send.send(result);\n        }) {return Ok(refusal(background_policy::HideFailure::not_started(error.to_string())));}\n        match receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) {\n            Ok(Ok(()))=>Ok(json!({\"result\":{\"window\":\"main\",\"action\":\"hidden\",\"background_action\":\"unchanged\"},\"revision\":0,\"warnings\":[]})),\n            Ok(Err(error))=>Ok(refusal(error)),\n            Err(_)=>{\n                let error=if gate.expire(){background_policy::HideFailure::not_started(\"Window hide timed out before its main-thread action began\".into())}else{background_policy::HideFailure::unknown(\"Window hide outcome is unknown; do not automatically replay it\".into())};\n                Ok(refusal(error))\n            }\n        }\n    }).await.map_err(|e|e.to_string())?\n"
+      ],
+      [
+        12821,
+        "async fn managed_creation_pending(\n    runtime: tauri::State<'_, Runtime>,\n    kind: ManagedCreationKind,\n) -> Result<Value, String> {\n",
+        "async fn client_recovery_list(runtime: tauri::State<'_, Runtime>) -> Result<Value, String> {\n"
+      ],
+      [
+        13003,
+        "    tauri::async_runtime::spawn_blocking(move || client_recovery_bridge::list(&directory, kind))\n",
+        "    tauri::async_runtime::spawn_blocking(move || client_recovery_bridge::list(&directory))\n"
+      ],
+      [
+        13172,
+        "async fn managed_creation_check(\n",
+        "async fn client_recovery_get(\n"
+      ],
+      [
+        13245,
+        "    kind: ManagedCreationKind,\n",
+        ""
+      ],
+      [
+        13425,
+        "        client_recovery_bridge::get(&directory, kind, &entry_id, |command| {\n",
+        "        client_recovery_bridge::get(&directory, &entry_id, |command| {\n"
+      ],
+      [
+        13654,
+        "async fn managed_creation_status(\n",
+        "async fn client_recovery_status(\n"
+      ],
+      [
+        14005,
+        "async fn managed_creation_cancel(\n",
+        "async fn client_recovery_abandon(\n"
+      ],
+      [
+        14113,
+        "    kind: ManagedCreationKind,\n",
+        ""
+      ],
+      [
+        14293,
+        "        let marker = match client_recovery_bridge::captured(&directory, kind, &entry_id) {\n",
+        "        let marker = match client_recovery_bridge::captured(&directory, &entry_id) {\n"
+      ],
+      [
+        73445,
+        "",
+        "        background_service_status,\n        background_service_enable,\n        background_service_disable,\n"
+      ],
+      [
+        75801,
+        "",
+        "        background_status,\n        background_hide_ui,\n"
+      ],
+      [
+        76760,
+        "        managed_creation_pending,\n        managed_creation_check,\n        managed_creation_status,\n        managed_creation_cancel,\n",
+        "        client_recovery_list,\n        client_recovery_get,\n        client_recovery_status,\n        client_recovery_abandon,\n"
+      ],
+      [
+        78297,
+        "",
+        "            #[cfg(all(feature = \"native-smoke\", debug_assertions, target_os = \"macos\"))]\n            background_mode: background_service::smoke::Mode::Production,\n"
+      ]
+    ]
+  },
+  "apps/desktop/src-tauri/Cargo.toml": {
+    "current": "88145d07c1ee6ed5f46b10bae40b274f9ee859f9450d7b60883c3041d2183738",
+    "previous": "aa39d0eb4cf8e504556acf515d2734089cdc6dbf84c698bbd63ca6f7a7d2baa2",
+    "edits": [
+      [
+        2494,
+        "",
+        "\n# Private generated-tree registration IPC; never enabled in application bundles.\n[[bin]]\nname = \"agentbaton-native-background-service-smoke\"\npath = \"src/bin/native_background_service_smoke.rs\"\nrequired-features = [\"native-smoke\"]\n"
+      ]
+    ]
+  }
+}
