@@ -41,5 +41,37 @@
       "conflict"
     ],
     "native_fixture_worker_status": "passed"
+  },
+  "task_creation_guide": {
+    "source": "2d750faf883a1a1c539dc90e165d3f7dca03c8fd",
+    "frontend": {
+      "test_files": 116,
+      "tests_passed": 1616
+    },
+    "real_ipc_browser": {
+      "checks_passed": 39,
+      "screenshots": 26
+    },
+    "cdp": {
+      "desktop_dev_tasks": 6,
+      "widths": [
+        1440,
+        1024,
+        900,
+        720,
+        600,
+        390,
+        360
+      ]
+    },
+    "native": "passed",
+    "local_evidence_sha256": {
+      "live-cdp.json": "cb546da974c0df65bfe1710374ba5a5551f2612f1c1cc23dcb491cd30566b041",
+      "home-1440.png": "5661bc722a9156045c128216a4f3ca28184350c740fb84bffccad96c1efcfe6c",
+      "guide-390.png": "9a7cfb35ae960de16d452e41b2c3135f104e610aa800cc5118158983c505c0c6",
+      "quiet-canvas/evidence.json": "07a9fef16c43fe77041136d212edb0fad26328e8fed927f472fbcd0f5d5a687e",
+      "quiet-canvas/configure-task.png": "1db608ca84842df13d701ae8a3d9e6a99ece9eba5bd364dbe609bf9238ba596a",
+      "native/native-smoke.json": "d89a6b1f334e69cf9208d442bcbebaeb3c75b17b52890cc188fb87dd223b4901"
+    }
   }
 }
