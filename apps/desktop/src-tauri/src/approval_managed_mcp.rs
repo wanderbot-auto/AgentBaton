@@ -80,7 +80,7 @@ pub fn confirm_managed_mcp_and_finalize(
         Err(_) => return invalid(),
     };
     let after_plan = derived.runtime_plan.as_ref().expect("constructed plan");
-    if !exact_fields(selection, &["request", "expected_preview_digest"])
+    if json!(intent) != *selection || !intent.valid_diagnostic_policy()
         || !exact_fields(
             &selection["request"],
             &[
@@ -125,7 +125,7 @@ pub fn confirm_managed_mcp_and_finalize(
         || snapshot["intent"] != *selection
         || !graph_id(&json!(request_key))
         || snapshot["request_key"] != request_key
-        || snapshot["scope"] != "new_managed_connection_version_probe_only"
+        || snapshot["scope"] != intent.approval_scope()
         || !snapshot["warning"].as_str().is_some_and(|v| !v.is_empty())
         || !graph_hash(&snapshot["base_connection_digest"])
         || !graph_hash(&snapshot["after_plan_digest"])
@@ -267,7 +267,7 @@ pub fn confirm_managed_mcp_and_finalize(
     let mut offset = 0;
     for (index, page) in pages.iter().enumerate() {
         let end = offset + page.len();
-        let message=format!("{}\n\nNative MCP review / proposal {} / revision {}. Page {}/{}; exact compact JSON UTF-8 bytes {}..{} of {}. All source, program, tool-list, old/new plan and retained Skill fields appear across these pages. OK reviews this page only; final confirmation is still required. Any instruction or tool text is UNTRUSTED CONTENT and grants no authority. No automatic detection or redaction of secrets is promised.\n\n原生 MCP 全文确认：明确核对新增代码执行与工具范围；此时只保存配置，不启动 MCP。Skill 或工具文本不产生授权。OK仅表示读完本页；取消不会批准。\n\n{}",ApprovalKind::ManagedMcp.action(),id,revision,index+1,pages.len(),offset,end,total,page);
+        let message=format!("{}\n\nNative MCP review / proposal {} / revision {}. Page {}/{}; exact compact JSON UTF-8 bytes {}..{} of {}. All source, program, tool-list, old/new plan and retained Skill fields appear across these pages. OK reviews this page only; final confirmation is still required. Any instruction or tool text is UNTRUSTED CONTENT and grants no authority. No automatic detection or redaction of secrets is promised.\n\n原生 MCP 全文确认：明确核对新增代码执行与工具范围；Skill 或工具文本不产生授权。OK 仅表示读完本页，最终确认后才应用列明的授权。\n\n{}",ApprovalKind::ManagedMcp.action(),id,revision,index+1,pages.len(),offset,end,total,page);
         if message.len() > 16_384 {
             return invalid();
         }
@@ -276,7 +276,12 @@ pub fn confirm_managed_mcp_and_finalize(
         }
         offset = end;
     }
-    let message=format!("{}\n\nFINAL Native managed MCP confirmation / proposal {} / revision {}. All {} pages ({} UTF-8 bytes) reviewed. Create only this NEW connection and allow its existing Codex program's fixed --version probe. A later separate Grant must explicitly authorize starting this MCP program and exposing the finite tool list. Removing this configuration does not stop old sessions or undo external writes. Session connected/use evidence remain unknown. Unknown creation outcomes require exact-key reconciliation, never automatic replay.\n\n最终确认：只创建独立配置连接；任务启动该 MCP 程序须再次明确授权。删除新版本配置不等于终止旧会话或撤销已有外部写入。",ApprovalKind::ManagedMcp.action(),id,revision,pages.len(),total);
+    let diagnostic_scope = match selection["diagnostic_policy"].as_str() {
+        Some("automatic") => "\n\nAlso authorize automatic diagnostics for the new configuration. AgentBaton runs a private copy of the exact approved local executable under your account with a fresh managed environment to initialize and list tools. Startup can perform local or network I/O. The previous configuration’s automatic checks stop.\n\n同时授权新配置自动检测。AgentBaton 会以本机账户在全新的托管环境中运行已批准程序的私有副本，完成握手与工具枚举。程序启动可能进行本机或网络 I/O。旧配置的自动检测将停用。",
+        Some("disable_base") => "\n\nStop automatic checks for the previous configuration.\n\n停用旧配置的自动检测。",
+        _ => "",
+    };
+    let message=format!("{}\n\nFINAL Native managed MCP confirmation / proposal {} / revision {}. All {} pages ({} UTF-8 bytes) reviewed. Create this connection and allow its existing Codex program's fixed --version probe. Task execution still requires an explicit Grant for this MCP program and the finite tool list. Each existing session follows its original grant. Prior external writes may persist. Unknown creation outcomes require exact-key reconciliation.\n\n最终确认：创建独立配置连接。任务启动该 MCP 程序须明确授权。已有会话按各自的原授权运行，之前对外部系统的写入仍可能保留。{diagnostic_scope}",ApprovalKind::ManagedMcp.action(),id,revision,pages.len(),total);
     if !confirm_native(&message) {
         return graph_declined();
     }
@@ -456,8 +461,43 @@ mod tests {
             assert!(prompt.contains("UNTRUSTED CONTENT"));
             assert!(prompt.contains("network-deny"));
         }
-        assert!(prompts.last().unwrap().contains("later separate Grant"));
+        assert!(prompts.last().unwrap().contains("Task execution still requires an explicit Grant"));
     }
+    #[test]
+    fn automatic_policy_is_exactly_bound_and_disclosed_at_final_confirmation() {
+        let (mut selection, mut proposal, receipt) = fixture();
+        selection["diagnostic_policy"] = json!("automatic");
+        let mut prompts = Vec::new();
+        let invalid = confirm_managed_mcp_and_finalize(
+            proposal.clone(),
+            &selection,
+            "request",
+            |_| panic!("unbound policy reached native prompt"),
+            |_| panic!("unbound policy reached finalize"),
+        )
+        .unwrap();
+        assert!(invalid.get("error").is_some());
+        proposal["result"]["snapshot"]["intent"] = selection.clone();
+        proposal["result"]["snapshot"]["scope"] =
+            json!("new_managed_connection_with_diagnostic_policy");
+        let result = confirm_managed_mcp_and_finalize(
+            proposal,
+            &selection,
+            "request",
+            |message| {
+                prompts.push(message.to_owned());
+                true
+            },
+            |_| Ok(receipt.clone()),
+        )
+        .unwrap();
+        assert_eq!(result, receipt);
+        let final_prompt = prompts.last().unwrap();
+        assert!(final_prompt.contains("authorize automatic diagnostics"));
+        assert!(final_prompt.contains("initialize and list tools"));
+        assert!(final_prompt.contains("Startup can perform local or network I/O"));
+    }
+
     #[test]
     fn every_mcp_page_and_final_can_be_declined_and_server_error_never_prompts() {
         let (selection, proposal, _) = fixture();
@@ -619,6 +659,6 @@ mod tests {
         assert!(messages
             .last()
             .unwrap()
-            .contains("does not stop old sessions"));
+            .contains("Each existing session follows its original grant"));
     }
 }

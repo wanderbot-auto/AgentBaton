@@ -11,7 +11,7 @@ use std::{
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -57,11 +57,28 @@ pub struct ManagedMcpDiagnosticRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AutomaticDiagnosticBinding {
+    connection_id: String,
+    connection_revision: u64,
+    authorization: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DiagnosticBinding {
+    Project(ManagedMcpDiagnosticRequest),
+    Automatic(AutomaticDiagnosticBinding),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ManagedMcpDiagnosticReview {
     pub diagnostic_id: String,
-    pub request: ManagedMcpDiagnosticRequest,
-    pub project_name: String,
-    pub project_digest: String,
+    pub request: DiagnosticBinding,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_digest: Option<String>,
     pub connection_name: String,
     pub connection_digest: String,
     pub config_revision: String,
@@ -371,6 +388,7 @@ impl Store {
             private_runtime,
             cancel,
             cancelled_before_admission,
+            None,
             || recheck(&self.conn, &pending),
         );
         let _ = attempt.persist_observation(self);
@@ -408,11 +426,14 @@ impl Store {
 pub struct ManagedMcpDiagnosticWorker {
     running: Option<RunningDiagnostic>,
     observation: Option<(ManagedMcpDiagnosticReview, ManagedMcpDiagnosticAttempt)>,
+    automatic_started_at: Option<i64>,
+    next_automatic_scan: Option<Instant>,
 }
 
 struct RunningDiagnostic {
     review: ManagedMcpDiagnosticReview,
     cancel: Arc<AtomicBool>,
+    launch_gate: Arc<Mutex<()>>,
     checks: Receiver<SyncSender<Result<()>>>,
     thread: JoinHandle<ManagedMcpDiagnosticAttempt>,
 }
@@ -428,10 +449,18 @@ impl ManagedMcpDiagnosticWorker {
         approval: OwnerConfirmedMcpDiagnostic,
         private_runtime: &Path,
     ) -> Result<String> {
+        self.start_pending(store, approval.0, private_runtime)
+    }
+
+    fn start_pending(
+        &mut self,
+        store: &mut Store,
+        pending: PendingMcpDiagnostic,
+        private_runtime: &Path,
+    ) -> Result<String> {
         if self.has_work() {
             return Err(reconciliation_required());
         }
-        let pending = approval.0;
         pending.check_expiry()?;
         let runtime_identity = private_directory(private_runtime)?;
         let runtime = private_runtime.to_path_buf();
@@ -440,6 +469,9 @@ impl ManagedMcpDiagnosticWorker {
         let review_digest = pending.review_digest.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
+        let launch_gate = Arc::new(Mutex::new(()));
+        let worker_gate = launch_gate.clone();
+        let automatic = matches!(&review.request, DiagnosticBinding::Automatic(_));
         let (sender, checks) = mpsc::sync_channel(1);
         // Recheck the file on the worker. The actor rechecks all review-bound
         // database records here and again before launch and completion.
@@ -455,16 +487,20 @@ impl ManagedMcpDiagnosticWorker {
                     attempt.receipt.outcome = McpDiagnosticOutcome::InputChanged;
                     return attempt;
                 }
-                run_admitted(&pending, &runtime, &worker_cancel, false, || {
-                    recheck_source(&pending.review)?;
-                    request_binding_check(&sender, &worker_cancel)
-                })
+                run_admitted(
+                    &pending, &runtime, &worker_cancel, false, automatic.then_some(&*worker_gate),
+                    || {
+                        recheck_source(&pending.review)?;
+                        request_binding_check(&sender, &worker_cancel)
+                    },
+                )
             });
         match thread {
             Ok(thread) => {
                 self.running = Some(RunningDiagnostic {
                     review,
                     cancel,
+                    launch_gate,
                     checks,
                     thread,
                 })
@@ -480,8 +516,76 @@ impl ManagedMcpDiagnosticWorker {
         Ok(id)
     }
 
+    pub(crate) fn finalize_managed_mcp(
+        &self,
+        store: &mut Store,
+        proposal_id: &str,
+        revision: u64,
+    ) -> Result<Value> {
+        if let Some(running) = &self.running {
+            if let DiagnosticBinding::Automatic(binding) = &running.review.request {
+                let _gate = running.launch_gate.lock().map_err(|_| reconciliation_required())?;
+                let result = store.finalize_proposal(proposal_id, revision)?;
+                if automatic::get_authorization(&store.conn, &binding.connection_id).is_err() {
+                    running.cancel.store(true, Ordering::Release);
+                }
+                return Ok(result);
+            }
+        }
+        store.finalize_proposal(proposal_id, revision)
+    }
+
+    pub(crate) fn mark_active(&self, catalog: &mut ManagedMcpCatalog) {
+        let active = self.running.as_ref().map(|job| job.review.diagnostic_id.as_str())
+            .or_else(|| self.observation.as_ref()
+                .filter(|(_, attempt)| !attempt.receipt().needs_reconciliation())
+                .map(|(review, _)| review.diagnostic_id.as_str()));
+        if let Some(id) = active {
+            for status in &mut catalog.diagnostics {
+                if status.state == automatic::DiagnosticState::OutcomeUnknown
+                    && status.diagnostic_id.as_deref() == Some(id)
+                {
+                    status.state = automatic::DiagnosticState::Checking;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn tick_automatic(&mut self, store: &mut Store, private_runtime: &Path) -> Result<()> {
+        let now = ms()?;
+        let started = *self.automatic_started_at.get_or_insert(now);
+        let clock = Instant::now();
+        if self.has_work() || self.next_automatic_scan.is_some_and(|scan| scan > clock) {
+            return Ok(());
+        }
+        self.next_automatic_scan = Some(clock + Duration::from_secs(1));
+        if store.has_unresolved_managed_mcp_diagnostic()? {
+            return Ok(());
+        }
+        for id in automatic::due(&store.conn, now, started)? {
+            let auth = automatic::get_authorization(&store.conn, &id)?;
+            let connection = read_connection(&store.conn, &id)?;
+            let profile = profile(&connection)?;
+            if !profile.managed_mcp.as_ref().is_some_and(|server| auth.matches(&profile, server)) {
+                automatic::retire(&store.conn, &id)?;
+                continue;
+            }
+            if connection.probe_state != "ready" {
+                continue;
+            }
+            self.start_pending(store, automatic_pending(auth, &connection, now)?, private_runtime)?;
+            break;
+        }
+        Ok(())
+    }
+
     pub fn tick(&mut self, store: &mut Store) -> Result<()> {
         if let Some(running) = &self.running {
+            if let DiagnosticBinding::Automatic(binding) = &running.review.request {
+                if automatic::get_authorization(&store.conn, &binding.connection_id).is_err() {
+                    running.cancel.store(true, Ordering::Release);
+                }
+            }
             if let Ok(reply) = running.checks.try_recv() {
                 let _ = reply.try_send(recheck_binding(&store.conn, &running.review));
             }
@@ -571,7 +675,7 @@ fn request_binding_check(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    Err(changed())
+    Err(CoreError::new("DIAGNOSTIC_BINDING_NOT_READY", "The daemon could not verify the diagnostic binding in time"))
 }
 
 fn reconciliation_required() -> CoreError {
@@ -647,9 +751,9 @@ fn review(
     }
     Ok(ManagedMcpDiagnosticReview {
         diagnostic_id: id.into(),
-        request: request.clone(),
-        project_digest: digest(&project)?,
-        project_name: project.name,
+        request: DiagnosticBinding::Project(request.clone()),
+        project_digest: Some(digest(&project)?),
+        project_name: Some(project.name),
         connection_digest: digest(&connection)?,
         connection_name: connection.name,
         config_revision: profile.config_revision,
@@ -668,12 +772,71 @@ fn review(
     })
 }
 
+fn automatic_pending(
+    auth: automatic::Authorization,
+    connection: &ProviderConnection,
+    now: i64,
+) -> Result<PendingMcpDiagnostic> {
+    let review = ManagedMcpDiagnosticReview {
+        diagnostic_id: Uuid::new_v4().to_string(),
+        request: DiagnosticBinding::Automatic(AutomaticDiagnosticBinding {
+            connection_id: auth.connection_id,
+            connection_revision: connection.revision,
+            authorization: auth.proposal_id,
+        }),
+        project_digest: None,
+        project_name: None,
+        connection_digest: digest(connection)?,
+        connection_name: connection.name.clone(),
+        config_revision: auth.config_revision,
+        runtime_plan_digest: auth.runtime_plan_digest,
+        host_id: connection.host_id.clone(),
+        transport: "stdio".into(),
+        server: auth.server,
+        executable_identity: auth.executable_identity,
+        arguments: vec![],
+        actions: ["initialize", "notifications/initialized", "tools/list"].map(str::to_owned),
+        environment: "fresh_baton_managed_state_without_credentials".into(),
+        io_timeout_ms: IO_TIMEOUT.as_millis() as u64,
+        expires_at_ms: now + REVIEW_TTL.as_millis() as i64,
+        warning: "Automatic tool enumeration authorized for this managed connection".into(),
+    };
+    Ok(PendingMcpDiagnostic {
+        review_digest: digest(&review)?,
+        review,
+        expires: Instant::now() + REVIEW_TTL,
+        #[cfg(test)]
+        replace_source_before_spawn: None,
+        #[cfg(test)]
+        defer_wait_for_test: false,
+    })
+}
+
 fn recheck_binding(db: &Connection, review: &ManagedMcpDiagnosticReview) -> Result<()> {
-    let (project, connection) = binding_records(db, &review.request)?;
-    if digest(&project)? != review.project_digest
-        || digest(&connection)? != review.connection_digest
-    {
-        return Err(changed());
+    match &review.request {
+        DiagnosticBinding::Project(request) => {
+            let (project, connection) = binding_records(db, request)?;
+            if Some(digest(&project)?) != review.project_digest
+                || digest(&connection)? != review.connection_digest
+            {
+                return Err(changed());
+            }
+        }
+        DiagnosticBinding::Automatic(binding) => {
+            let auth = automatic::get_authorization(db, &binding.connection_id)?;
+            let connection = read_connection(db, &binding.connection_id)?;
+            let profile = profile(&connection)?;
+            if binding.authorization != auth.proposal_id
+                || connection.revision != binding.connection_revision
+                || connection.probe_state != "ready"
+                || connection.host_id != "local"
+                || !auth.matches(&profile, &review.server)
+                || auth.executable_identity != review.executable_identity
+                || digest(&connection)? != review.connection_digest
+            {
+                return Err(changed());
+            }
+        }
     }
     Ok(())
 }
@@ -738,6 +901,7 @@ fn run_admitted(
     private_runtime: &Path,
     cancel: &AtomicBool,
     cancelled_before_admission: bool,
+    launch_gate: Option<&Mutex<()>>,
     check: impl FnMut() -> Result<()>,
 ) -> ManagedMcpDiagnosticAttempt {
     let mut attempt = empty_attempt(
@@ -746,7 +910,7 @@ fn run_admitted(
     );
     if !cancelled_before_admission && !cancel.load(Ordering::Acquire) {
         match private_paths(private_runtime, &pending.review.diagnostic_id) {
-            Ok(paths) => launch(pending, paths, cancel, &mut attempt, check),
+            Ok(paths) => launch(pending, paths, cancel, &mut attempt, launch_gate, check),
             Err(_) => attempt.receipt.outcome = McpDiagnosticOutcome::StartupFailed,
         }
     }
@@ -765,6 +929,14 @@ fn journal_intent(tx: &Transaction<'_>, pending: &PendingMcpDiagnostic) -> Resul
     if previous {
         return Err(reconciliation_required());
     }
+    let source = match &pending.review.request {
+        DiagnosticBinding::Project(_) => "local_owner_confirmation",
+        DiagnosticBinding::Automatic(binding) => {
+            let auth = automatic::get_authorization(tx, &binding.connection_id)?;
+            automatic::reserve(tx, &auth, id)?;
+            "managed_mcp_configuration_approval"
+        }
+    };
     tx.execute(
         "INSERT INTO idempotency(scope,key,payload,result) VALUES(?1,?2,?3,'null'),(?1,?4,?2,'null')",
         params![JOURNAL_SCOPE, id, encode(&pending.review)?, PENDING],
@@ -776,7 +948,7 @@ fn journal_intent(tx: &Transaction<'_>, pending: &PendingMcpDiagnostic) -> Resul
         1,
         "mcp_diagnostic.launch_intent",
         json!({"review":pending.review,"review_digest":pending.review_digest}),
-        "local_owner_confirmation",
+        source,
     )
 }
 
@@ -866,6 +1038,9 @@ fn record_receipt(store: &mut Store, receipt: &ManagedMcpDiagnosticReceipt) -> R
         params![encoded, JOURNAL_SCOPE, id],
     )
     .map_err(db_error)?;
+    if let DiagnosticBinding::Automatic(binding) = before.review.request {
+        automatic::settle(&tx, &binding.connection_id, receipt)?;
+    }
     if !receipt.needs_reconciliation() {
         tx.execute(
             "DELETE FROM idempotency WHERE scope=?1 AND key=?2 AND payload=?3",
@@ -1336,6 +1511,7 @@ fn launch(
     paths: PrivatePaths,
     cancel: &AtomicBool,
     attempt: &mut ManagedMcpDiagnosticAttempt,
+    launch_gate: Option<&Mutex<()>>,
     mut check: impl FnMut() -> Result<()>,
 ) {
     use McpDiagnosticOutcome::*;
@@ -1361,16 +1537,31 @@ fn launch(
     if cancel.load(Ordering::Acquire) {
         return;
     }
-    if private_directory(&paths.work).ok() != Some(paths.work_identity) || check().is_err() {
-        if !cancel.load(Ordering::Acquire) {
-            attempt.receipt.outcome = InputChanged;
-        }
-        return;
-    }
-    if !entry.matches_private_copy() {
+    if private_directory(&paths.work).ok() != Some(paths.work_identity)
+        || !entry.matches_private_copy()
+    {
         attempt.receipt.outcome = InputChanged;
         return;
     }
+    if let Err(error) = check() {
+        if !cancel.load(Ordering::Acquire) {
+            attempt.receipt.outcome = if error.code == "DIAGNOSTIC_BINDING_NOT_READY" {
+                StartupFailed
+            } else {
+                InputChanged
+            };
+        }
+        return;
+    }
+    // No database RPC or copied-file verification runs under this gate.
+    // Retirement and the final cancel-check plus spawn are serialized.
+    let gate = match launch_gate.map(Mutex::lock).transpose() {
+        Ok(gate) => gate,
+        Err(_) => {
+            attempt.receipt.outcome = StartupFailed;
+            return;
+        }
+    };
     if pending.check_expiry().is_err() {
         attempt.receipt.outcome = ApprovalExpired;
         return;
@@ -1394,6 +1585,7 @@ fn launch(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
+    drop(gate);
     let mut child = match child {
         Ok(child) => child,
         Err(error) => {
@@ -1433,9 +1625,11 @@ fn launch(
             attempt.receipt.outcome = Cancelled;
         } else if io.stderr_bytes > MAX_STDERR {
             attempt.receipt.outcome = ResourceLimit;
-        } else if check().is_err() {
+        } else if let Err(error) = check() {
             attempt.receipt.outcome = if cancel.load(Ordering::Acquire) {
                 Cancelled
+            } else if error.code == "DIAGNOSTIC_BINDING_NOT_READY" {
+                IoFailed
             } else {
                 InputChanged
             };
@@ -1779,6 +1973,10 @@ mod worker_tests {
     }
 
     fn diagnostic_fixture() -> (Fixture, ManagedMcpDiagnosticRequest) {
+        diagnostic_fixture_with_policy(None)
+    }
+
+    fn diagnostic_fixture_with_policy(policy: Option<ManagedMcpDiagnosticPolicy>) -> (Fixture, ManagedMcpDiagnosticRequest) {
         let mut fixture = fixture();
         let executable = fixture.runtime.join("generated-diagnostic-mcp");
         let python = Command::new("python3")
@@ -1842,6 +2040,7 @@ for line in sys.stdin:
             .store
             .propose_managed_mcp(
                 &ManagedMcpSelection {
+                    diagnostic_policy: policy,
                     request,
                     expected_preview_digest: preview.preview_digest,
                 },
@@ -2091,4 +2290,188 @@ for line in sys.stdin:
             .verified());
         assert!(!store.has_unresolved_managed_mcp_diagnostic().unwrap());
     }
+    #[test]
+    fn managed_mcp_automatic_diagnostics_follow_exact_configuration_through_restart() {
+        use crate::ipc::{call, Daemon};
+        let (fixture, request) = diagnostic_fixture_with_policy(Some(ManagedMcpDiagnosticPolicy::Automatic));
+        let database = fixture.runtime.join("baton.sqlite3");
+        drop(fixture.store);
+        fs::rename(&fixture.path, &database).unwrap();
+        fs::set_permissions(&database, fs::Permissions::from_mode(0o600)).unwrap();
+        let runtime = &fixture.runtime;
+        let check = || {
+            let result = call(runtime, json!({"method":"managed_mcps.list","params":{}})).unwrap();
+            assert_eq!(result["result"]["diagnostics"][0]["connection_id"], request.connection_id);
+            result["result"]["diagnostics"][0].clone()
+        };
+        let mut diagnostic_id = String::new();
+        for restart in [false, true] {
+            let daemon = Daemon::bind(runtime).unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            thread::scope(|scope| {
+                struct StopOnDrop(Arc<AtomicBool>);
+                impl Drop for StopOnDrop {
+                    fn drop(&mut self) { self.0.store(true, Ordering::Release); }
+                }
+                let guard = StopOnDrop(stop.clone());
+                let runner = scope.spawn(move || daemon.run(stop));
+                if !restart {
+                    until(|| {
+                        let status = check();
+                        if status["state"] != "checking" { return false; }
+                        diagnostic_id = status["diagnostic_id"].as_str().unwrap().into();
+                        let work = runtime.join(format!("mcp-diagnostic-{diagnostic_id}/work"));
+                        if !fs::read_to_string(work.join("methods.json")).is_ok_and(|text| text.contains("tools/list")) {
+                            return false;
+                        }
+                        fs::write(work.join("release"), "").unwrap();
+                        true
+                    });
+                    until(|| check()["state"] == "available");
+                }
+                let current = check();
+                assert_eq!(current["state"], "available");
+                assert_eq!(current["diagnostic_id"], diagnostic_id);
+                assert_eq!(current["configured_tools_seen"], json!(["read_note"]));
+                assert!(current["last_checked_at_ms"].as_i64().is_some());
+                drop(guard);
+                runner.join().unwrap().unwrap();
+            });
+        }
+        let mut store = Store::open(&database).unwrap();
+        let original = store.get_managed_mcp_diagnostic(&diagnostic_id).unwrap();
+        assert!(original.receipt.unwrap().verified());
+        assert!(matches!(original.review.request, DiagnosticBinding::Automatic(_)));
+        let removal = ManagedMcpRequest {
+            base_connection_id: request.connection_id,
+            expected_base_revision: request.connection_revision,
+            new_name: "MCP removed".into(),
+            operation: ManagedMcpOperation::Remove,
+            server: None,
+        };
+        let digest = store.preview_managed_mcp(&removal).unwrap().preview_digest;
+        let proposal = store.propose_managed_mcp(&ManagedMcpSelection {
+            request: removal, expected_preview_digest: digest,
+            diagnostic_policy: Some(ManagedMcpDiagnosticPolicy::DisableBase),
+        }, "disable-automatic-diagnostic").unwrap();
+        store.finalize_proposal(&proposal.id, 1).unwrap();
+        let diagnostics = store.list_managed_mcp_profiles().unwrap().diagnostics;
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].state, automatic::DiagnosticState::Disabled);
+        assert!(diagnostics[0].configured_tools_seen.is_empty());
+    }
+
+    #[test]
+    fn managed_mcp_auto_retirement_cancels_a_worker_waiting_for_launch() {
+        let (mut fixture, request) =
+            diagnostic_fixture_with_policy(Some(ManagedMcpDiagnosticPolicy::Automatic));
+        let removal = ManagedMcpRequest {
+            base_connection_id: request.connection_id.clone(),
+            expected_base_revision: request.connection_revision,
+            new_name: "MCP removed while checking".into(),
+            operation: ManagedMcpOperation::Remove,
+            server: None,
+        };
+        let preview = fixture.store.preview_managed_mcp(&removal).unwrap();
+        let proposal = fixture.store.propose_managed_mcp(
+            &ManagedMcpSelection {
+                request: removal,
+                expected_preview_digest: preview.preview_digest,
+                diagnostic_policy: Some(ManagedMcpDiagnosticPolicy::DisableBase),
+            },
+            "retire-during-launch",
+        ).unwrap();
+
+        let mut worker = ManagedMcpDiagnosticWorker::default();
+        worker.tick_automatic(&mut fixture.store, &fixture.runtime).unwrap();
+        let running = worker.running.as_ref().unwrap();
+        let mut reply = None;
+        until(|| {
+            reply = running.checks.try_recv().ok();
+            reply.is_some()
+        });
+        let diagnostic_id = running.review.diagnostic_id.clone();
+        recheck_binding(&fixture.store.conn, &running.review).unwrap();
+        worker.finalize_managed_mcp(&mut fixture.store, &proposal.id, 1).unwrap();
+        let _ = reply.unwrap().try_send(Ok(()));
+        until(|| {
+            worker.tick(&mut fixture.store).unwrap();
+            !worker.has_work()
+        });
+
+        let receipt = fixture.store.get_managed_mcp_diagnostic(&diagnostic_id)
+            .unwrap().receipt.unwrap();
+        assert_eq!(receipt.direct_child, McpDiagnosticExit::NotStarted);
+        assert_eq!(receipt.outcome, McpDiagnosticOutcome::Cancelled);
+        assert_eq!(
+            fixture.store.list_managed_mcp_profiles().unwrap().diagnostics[0].state,
+            automatic::DiagnosticState::Disabled,
+        );
+    }
+
+    #[test]
+    fn managed_mcp_auto_bounds_transient_retry_and_resumes_confirmed_shutdown() {
+        let (fixture, request) =
+            diagnostic_fixture_with_policy(Some(ManagedMcpDiagnosticPolicy::Automatic));
+        let db = &fixture.store.conn;
+        let auth = automatic::get_authorization(db, &request.connection_id).unwrap();
+        let attempt = |outcome| {
+            let id = Uuid::new_v4().to_string();
+            automatic::reserve(db, &auth, &id).unwrap();
+            let mut attempt = empty_attempt(id, "test".into());
+            attempt.receipt.outcome = outcome;
+            automatic::settle(db, &request.connection_id, attempt.receipt()).unwrap();
+        };
+        let daemon_started = ms().unwrap();
+        attempt(McpDiagnosticOutcome::Cancelled);
+        assert_eq!(
+            automatic::due(db, ms().unwrap(), daemon_started).unwrap(),
+            vec![request.connection_id.clone()]
+        );
+        for delay in [30_000, 60_000] {
+            let before = ms().unwrap();
+            attempt(McpDiagnosticOutcome::TimedOut);
+            assert!(automatic::due(db, before + delay - 1, daemon_started).unwrap().is_empty());
+            assert_eq!(
+                automatic::due(db, ms().unwrap() + delay, daemon_started).unwrap(),
+                vec![request.connection_id.clone()]
+            );
+        }
+        attempt(McpDiagnosticOutcome::TimedOut);
+        let later = ms().unwrap() + 16 * 60_000;
+        assert!(automatic::due(db, later, daemon_started).unwrap().is_empty());
+        assert_eq!(
+            automatic::due(db, later, later).unwrap(),
+            vec![request.connection_id]
+        );
+    }
+
+    #[test]
+    fn managed_mcp_auto_preserves_unresolved_intent_and_rejects_source_drift() {
+        let (mut fixture, request) = diagnostic_fixture_with_policy(Some(ManagedMcpDiagnosticPolicy::Automatic));
+        let auth = automatic::get_authorization(&fixture.store.conn, &request.connection_id).unwrap();
+        let executable = PathBuf::from(&auth.server.executable);
+        write_executable(&executable, "#!/bin/sh\nexit 99\n");
+        let mut worker = ManagedMcpDiagnosticWorker::default();
+        worker.tick_automatic(&mut fixture.store, &fixture.runtime).unwrap();
+        until(|| { worker.tick(&mut fixture.store).unwrap(); !worker.has_work() });
+        let status = fixture.store.list_managed_mcp_profiles().unwrap().diagnostics.remove(0);
+        assert_eq!(status.state, automatic::DiagnosticState::NeedsAuthorization);
+        let receipt = fixture.store.get_managed_mcp_diagnostic(&status.diagnostic_id.unwrap()).unwrap().receipt.unwrap();
+        assert_eq!(receipt.direct_child, McpDiagnosticExit::NotStarted);
+
+        // Exercise the process-exit boundary after durable admission, before
+        // a subsequent daemon can join the original child or collect a result.
+        let connection = fixture.store.get_connection(&request.connection_id).unwrap();
+        let pending = automatic_pending(auth, &connection, ms().unwrap()).unwrap();
+        admit(&mut fixture.store, &pending, || Ok(())).unwrap();
+        let id = pending.review.diagnostic_id;
+        let mut reopened_worker = ManagedMcpDiagnosticWorker::default();
+        reopened_worker.tick_automatic(&mut fixture.store, &fixture.runtime).unwrap();
+        assert!(!reopened_worker.has_work());
+        let pending_status = fixture.store.list_managed_mcp_profiles().unwrap().diagnostics.remove(0);
+        assert_eq!(pending_status.state, automatic::DiagnosticState::OutcomeUnknown);
+        assert_eq!(pending_status.diagnostic_id.as_deref(), Some(id.as_str()));
+    }
+
 }

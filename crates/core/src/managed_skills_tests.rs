@@ -455,6 +455,7 @@ fn assert_session_materialization(with_mcp: bool) {
             .store
             .propose_managed_mcp(
                 &crate::sessions::ManagedMcpSelection {
+                    diagnostic_policy: None,
                     request: mcp,
                     expected_preview_digest: preview.preview_digest,
                 },

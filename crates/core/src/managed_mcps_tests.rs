@@ -158,6 +158,7 @@ fn approve(
         .store
         .propose_managed_mcp(
             &ManagedMcpSelection {
+                diagnostic_policy: None,
                 request: r.clone(),
                 expected_preview_digest: preview.preview_digest.clone(),
             },
@@ -310,6 +311,7 @@ fn managed_mcp_source_cas_closed_fields_and_worker_boundary_refuse_drift() {
     let r = request(&f);
     let preview = f.store.preview_managed_mcp(&r).unwrap();
     let selection = ManagedMcpSelection {
+        diagnostic_policy: None,
         request: r.clone(),
         expected_preview_digest: preview.preview_digest,
     };
@@ -804,7 +806,7 @@ if MODE=='exit-nonzero':
             .get_managed_mcp_profile(&f.request.connection_id)
             .is_ok());
         let review = f.preview();
-        assert_eq!(review.review().request.project_id, f.request.project_id);
+        assert!(matches!(&review.review().request, DiagnosticBinding::Project(request) if request.project_id == f.request.project_id));
         assert_eq!(
             review.review().actions,
             ["initialize", "notifications/initialized", "tools/list"]

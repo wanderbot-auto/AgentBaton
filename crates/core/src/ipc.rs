@@ -860,6 +860,11 @@ impl Daemon {
                 self.finish_integration_read();
                 self.tick_integrations()?;
             }
+            if !stop.load(Ordering::Relaxed) {
+                if let Some(runtime) = self.socket.parent() {
+                    let _ = self.mcp_diagnostics.tick_automatic(&mut self.store, runtime);
+                }
+            }
             readers.retain(|reader| !reader.is_finished());
             match self.listener.accept() {
                 Ok((stream, _)) if readers.len() < 8 => {
@@ -1237,7 +1242,9 @@ impl Daemon {
             "managed_mcps.list" => {
                 if r.expected_revision.is_some() || r.idempotency_key.is_some() { return Err(invalid()); }
                 empty(&r.params)?;
-                Ok(json!(self.store.list_managed_mcp_profiles()?))
+                let mut catalog = self.store.list_managed_mcp_profiles()?;
+                self.mcp_diagnostics.mark_active(&mut catalog);
+                Ok(json!(catalog))
             }
             "managed_mcps.preview" => {
                 if r.expected_revision.is_some() || r.idempotency_key.is_some() { return Err(invalid()); }
@@ -1319,8 +1326,17 @@ impl Daemon {
             "approvals.finalize" => {
                 let p: ProposalId = params(r.params)?;
                 let revision = r.expected_revision.ok_or_else(invalid)?;
-                let already_confirmed = self.store.conn.query_row("SELECT result IS NOT NULL FROM approval_proposals WHERE id=?1",[&p.proposal_id],|row|row.get::<_,bool>(0)).unwrap_or(false);
-                let result = self.store.finalize_proposal(&p.proposal_id, revision)?;
+                let (already_confirmed, managed_mcp) = self.store.conn.query_row(
+                    "SELECT result IS NOT NULL, json_extract(document,'$.kind')='managed_mcp'
+                     FROM approval_proposals WHERE id=?1",
+                    [&p.proposal_id],
+                    |row| Ok((row.get::<_,bool>(0)?, row.get::<_,bool>(1)?)),
+                ).unwrap_or((false, true));
+                let result = if managed_mcp {
+                    self.mcp_diagnostics.finalize_managed_mcp(&mut self.store, &p.proposal_id, revision)?
+                } else {
+                    self.store.finalize_proposal(&p.proposal_id, revision)?
+                };
                 if !already_confirmed && result.get("dataset_revision").is_some() && result.get("preview_id").is_some() {
                     if let Some(id)=result["id"].as_str() {
                         if let Err(mut error)=self.data_workers.copy(&mut self.store,id) {
@@ -1852,7 +1868,7 @@ impl Daemon {
                 let p: Events = params(r.params)?;
                 self.store.events(p.cursor, p.limit)
             }
-            "system.background" => background_read(&r, &self.token, &self.store, &self.background_identity, self.has_provider_workers()),
+            "system.background" => background_read(&r, &self.token, &self.store, &self.background_identity, self.has_provider_workers() || self.has_pending_managed_mcp_diagnostic()?),
             "system.snapshot" => {
                 empty(&r.params)?;
                 Ok(
