@@ -367,24 +367,53 @@ _UI_EDITS = (
 )
 
 
-def restore_ui_navigation(raw):
-    if type(raw) is not bytes or hashlib.sha256(raw).hexdigest() != _UI_CURRENT_SHA256:
-        raise ValueError("UI navigation inverse requires the exact reviewed source")
+# The guided creation smoke changes renderer entry only. Preserve the earlier proof bytes.
+_CREATION_CURRENT_SHA256 = "4ed240528e2c07d4a2f66d7913b67270ea9cab8609b836d33f30e91a5093a348"
+_CREATION_EDITS = (
+    (1220, 1224, "988f6816661d7846eac3178f686e31b095ce1921a5c036ddd00c5b636fed97a4",
+        b''),
+    (1225, 1226, "22dfff66470650628a5ae1ec389ca188a411f388045f9eda1afc6e3537aaf94e",
+        b"  while(!(projectSelect=document.querySelector('.composer-project select'))||![...projectSelect.options].some(option=>option.value===fixtureProject.id)){require(Date.now()<deadline,'real project composer choice did not load');await new Promise(r=>setTimeout(r,25));}\n"),
+    (1229, 1232, "595f4bc7d1e37d031a1d30ae6b0fc960197298490a740e5027a6e6f73aacbfa8",
+        b'  const input=document.querySelector(\'[data-testid="goal-input"],#goal\');\n'
+        b'  const form=document.querySelector(\'[data-testid="goal-composer"],form.create-task\');\n'
+        b"  require(input && form, 'actual product goal composer is absent');\n"),
+    (1234, 1236, "45131af09a0dd6f4fe86e1aac81ff151900d6ee870047fb52f453b8512b375b0",
+        b'  let button=form.querySelector(\'button[type="submit"]\');\n'
+        b"  while(button.disabled){require(Date.now()<deadline,'real goal submit never became enabled');await new Promise(r=>setTimeout(r,25));}\n"),
+    (1246, 1253, "8064792355deaf38a15436174f14e52cc11cc086e6a16b2c5d5358a61452c99e",
+        b''),
+)
+
+
+def _restore_renderer_source(raw, current_sha256, parent_sha256, edits):
+    if type(raw) is not bytes or hashlib.sha256(raw).hexdigest() != current_sha256:
+        raise ValueError("Renderer source inverse requires the exact reviewed source")
     lines = raw.splitlines(keepends=True)
-    for start, end, expected, old in reversed(_UI_EDITS):
+    for start, end, expected, old in reversed(edits):
         if not 0 <= start <= end <= len(lines) or hashlib.sha256(b''.join(lines[start:end])).hexdigest() != expected:
-            raise ValueError("UI navigation source span changed")
+            raise ValueError("Renderer source span changed")
         lines[start:end] = old.splitlines(keepends=True)
     result = b''.join(lines)
-    if hashlib.sha256(result).hexdigest() != _UI_PARENT_SHA256:
-        raise ValueError("UI navigation inverse did not recover the entire parent")
+    if hashlib.sha256(result).hexdigest() != parent_sha256:
+        raise ValueError("Renderer source inverse did not recover the entire parent")
     return result
+
+
+def restore_ui_navigation(raw):
+    return _restore_renderer_source(raw, _UI_CURRENT_SHA256, _UI_PARENT_SHA256, _UI_EDITS)
+
+
+def restore_creation_guide(raw):
+    return _restore_renderer_source(raw, _CREATION_CURRENT_SHA256, _UI_CURRENT_SHA256, _CREATION_EDITS)
 
 
 def restore_native_smoke_before_schema19(path, raw):
     """Peel this layer from the exact raw Rust source."""
     if type(path) is not str or path != NATIVE_SMOKE_PATH or type(raw) is not bytes:
         raise ValueError("Expected raw bytes for the canonical native smoke path")
+    if hashlib.sha256(raw).hexdigest() == _CREATION_CURRENT_SHA256:
+        raw = restore_creation_guide(raw)
     if hashlib.sha256(raw).hexdigest() == _UI_CURRENT_SHA256:
         raw = restore_ui_navigation(raw)
     if hashlib.sha256(raw).hexdigest() != CURRENT_SHA256:
