@@ -1910,9 +1910,8 @@ def owner_only_driver(args, output: Path) -> int:
                             stable = view(); assert stable['run'] == accepted['run'] and stable['ledger_revision'] == accepted['ledger_revision']
                         passed('fresh SHA/FD candidates, owned-reaped TaskRequests, durable TaskAccepted event/digest and cumulative bootstrap plus run budgets; terminal task cannot reopen')
                         report['observations']['accepted'] = {'graph': accepted, 'task': final_task, 'ordinary_session_refusal': refused['error']}
-                        page.get_by_role('navigation', name='Workspace tools').get_by_role('button', name='History', exact=True).click()
-                        page.get_by_role('dialog', name='History', exact=True).get_by_role('button', name='Close', exact=True).click()
-                        # Opening History reloads Task acceptance_ref/sequence; Graph-only refresh cannot prove this.
+                        page.get_by_role('button', name='Refresh', exact=True).click()
+                        # Global refresh reloads Task acceptance_ref/sequence; Graph-only refresh cannot prove this.
                         panel = page.get_by_test_id('goal-planning'); outer = panel.get_by_test_id('goal-execution').first
                         expand(panel.locator(':scope > details')); expand(outer.locator(':scope > details'))
                         graph = panel.get_by_test_id('goal-graph-panel'); refresh()

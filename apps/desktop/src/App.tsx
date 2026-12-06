@@ -606,6 +606,8 @@ export function App() {
       <div className="location" />
       <button type="button" className="icon-button" aria-label={c.projectSettings} title={c.projectSettings} onClick={() => setDialog('projects')}><Icon name="folder" /></button>
       <button type="button" className="icon-button" aria-label={c.search} title={`${c.search} (⌘K)`} onClick={() => { setQuery(''); setDialog('search'); }}><Icon name="search" /></button>
+      <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh}
+        disabled={busy || status !== 'connected' || !tasksFresh} onClick={() => void refresh(true)}><Icon name="refresh" /></button>
       <TaskNotifications tasks={tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} /></header>
     <main className="main"><div ref={pageScroll} className={`page-scroll${showTaskComposer ? ' has-composer' : ''}`}><div className="canvas">
       {!panel && <RecoveryBanner language={language} controller={recovery} onOpen={openRecovery} />}

@@ -1004,11 +1004,10 @@ def run(args, binary, frontend, attribution, output):
         drop.update(task=third['id'], done=False)
         card = page.get_by_test_id('task-card').filter(has_text=third['goal'])
         # Private setup is not a UI action; the all-draft idle canvas does not
-        # poll. Opening History refreshes the snapshot used by the task cards.
+        # poll. Use its existing readonly Refresh before expecting the new card.
         canvas_start = len(report['http'])
         canvas_deadline = time.monotonic() + 15
-        page.get_by_role('navigation', name='Workspace tools').get_by_role('button', name='History', exact=True).click()
-        page.get_by_role('dialog', name='History', exact=True).get_by_role('button', name='Close', exact=True).click()
+        click(page.locator('.appbar'), 'Refresh')
         wait(lambda: confirmed_canvas_snapshot(report['http'], canvas_start, third), lambda value: value is not None,
              seconds=max(0, canvas_deadline - time.monotonic()))
         canvas_remaining = canvas_deadline - time.monotonic()
