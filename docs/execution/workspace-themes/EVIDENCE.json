@@ -61,5 +61,32 @@
     "catppuccin-latte-guide.png": "4b270351ebbe5cb8d0e06f2f34a3f9b0b4d7ac52d389fd6761956da3c1611ce4",
     "native/native-smoke.json": "f3a46fd37c011b79decf2d191e85202a7c5858a22541415a9c24d2bb10fdaec8",
     "native/native-runner.json": "420778039d52fa4b7d743caaa832b6d26957a1b5578e61c7c8345fb65130a2b0"
+  },
+  "general_settings_cleanup": {
+    "source_commit": "4d92840b308f0632491d9cf0c7e359860f83b359",
+    "frontend_tests_passed": 1618,
+    "real_ipc_checks_passed": 39,
+    "live_cdp_themes": [
+      "One Half Dark",
+      "0x96f",
+      "Gruvbox Dark",
+      "Catppuccin Latte"
+    ],
+    "live_cdp_viewports": [
+      1440,
+      390
+    ],
+    "native_background_cases_passed": [
+      "normal",
+      "race",
+      "conflict"
+    ],
+    "local_artifact_sha256": {
+      "background/manifest.json": "48b61939ff36dc4d004c9ff30f0d59b7a4e8c50e9d365c1c0bfdbb07e42d5266",
+      "real-ipc/evidence.json": "4ddbdb2f39e2f769fcca15e5e0c1f4f6c014965d649f00835a656dbac20482a5",
+      "live-cdp.json": "eaf28e5e62bcb5d9ce6cb492166002291d9c2ee0aa8e9b82ae71245f82c1bd64",
+      "catppuccin-latte-appearance.png": "f9c64f141cf3d565c3abb213b5af8230e0aee149ed510361193d3bd9c4583320",
+      "gruvbox-dark-appearance-390.png": "31a25ba6a707d5e674e88b3d101180b97d4b51e2ac3f29796f91b746aae90733"
+    }
   }
 }
