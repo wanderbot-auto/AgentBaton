@@ -77,6 +77,26 @@
     "browser-first-attempt.log": "dce4eae91d1315b501a7d3d77920583cecc99fc2763a61f238d5751c0fc5547c"
   },
   "independent_source_review": "passed after addressing layout, focus, shortcut and stale request findings",
+  "pr41_focus_followup": {
+    "baseline_head": "fa874a5eeee235e58ecf136406a845047e7a7a18",
+    "original_ci_run": 46281128088,
+    "platform": "macOS arm64 with local Chromium and real isolated daemon",
+    "scripts": [
+      "npm --prefix apps/desktop run build",
+      "npm --prefix apps/desktop test",
+      "apps/desktop/tests/quiet-canvas-real-ipc.py",
+      "docs/execution/workspace-dock-preview/verify-preview.py"
+    ],
+    "result": "baseline focus assertion reproduced; unchanged real IPC test passes all 38 checks after fix",
+    "frontend_tests_passed": 1614,
+    "independent_review": "no blockers for the Appearance row focus order correction",
+    "local_artifacts_sha256": {
+      "baseline-browser-local.log": "01047d257b071e5b74fa76ed404ccb4c5fb8e06f6c7f939f93d785c14865114e",
+      "fixed-browser/evidence.json": "7ba50b162681a94164640d31358629c01ec8d2644bf61b9cd9986330d8228abe",
+      "frontend.log": "9ebeaf7e8e07c1998c58edff678f986b095048c7a1521f4d8d21c09b85962197",
+      "preview-browser/browser.json": "f77c69f2f816b81e47130cc7d1150f7e2104e799ae9157d44ec8f97cdec745ce"
+    }
+  },
   "not_run": [
     "real Provider model",
     "real remote Host",

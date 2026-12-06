@@ -520,14 +520,17 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
     <div className="filter-row" aria-label={workspacePreview ? previewCopy.sections : c.settings}>{(['general','background','recovery','hosts'] as const).map(section =>
       <button key={section} type="button" aria-pressed={settingsSection === section} onClick={() => setSettingsSection(section)}>{c.sections[section]}</button>)}</div>
     {settingsSection === 'general' && <dl className="settings-list">
-      <dt>{c.appearance}</dt><dd>{workspacePreview ? previewCopy.dark : c.light}</dd>
+      <dt>{c.appearance}</dt>
+      <dd>
+        {workspacePreview ? previewCopy.dark : c.light}
+        {onSwitchWorkspace && <div>
+          <button type="button" onClick={switchWorkspace}>{workspacePreview ? previewCopy.classic : previewCopy.preview}</button>
+        </div>}
+      </dd>
       <dt><label htmlFor="ui-language">{t.language}</label></dt>
       <dd><select id="ui-language" value={language} onChange={event => setLanguage(event.target.value as Language)}><option value="en">English</option><option value="zh">简体中文</option></select></dd>
       <dt>{c.sections.background}</dt><dd>{status === 'disconnected' ? c.offline : t[status]}</dd>
     </dl>}
-    {settingsSection === 'general' && onSwitchWorkspace && <div>
-      <button type="button" onClick={switchWorkspace}>{workspacePreview ? previewCopy.classic : previewCopy.preview}</button>
-    </div>}
     {settingsSection === 'background' && <><BackgroundService language={language} connected={status === 'connected'} /><BackgroundServiceSettings language={language} /></>}
     {settingsSection === 'recovery' && <RecoveryCenter language={language} controller={recovery} />}
     {settingsSection === 'hosts' && <Hosts inline language={language} daemonConnected={status === 'connected'} session={hostRegistration} />}
