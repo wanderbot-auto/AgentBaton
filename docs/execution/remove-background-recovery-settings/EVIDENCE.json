@@ -34,5 +34,11 @@
   },
   "environments_written": [
     "private generated browser daemon instance"
-  ]
+  ],
+  "infrastructure": {
+    "source_assertions_commit": "66713244b71d474824f18913bdce2de1ef9ae8a4",
+    "tests_passed": 1131,
+    "skipped": 16,
+    "log_sha256": "363a6135f8b8ed655cf837e435af476c403a4d7659b3706e1d6c0a9c7112700f"
+  }
 }
