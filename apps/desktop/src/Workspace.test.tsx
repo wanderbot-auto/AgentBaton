@@ -98,13 +98,16 @@ it('shows only session-bound MCP observations in capability history', async () =
     ...mcpEvent, event_id: 'untrusted-tool', sequence: 3, source: 'external_text',
     payload: { ...(mcpEvent.payload as object), arguments: 'untrusted-fixture-secret' },
   };
+  const wrongSession: JournalEvent = {
+    ...mcpEvent, event_id: 'wrong-session', sequence: 4, aggregate_id: 'other-session',
+  };
   vi.mocked(api.events).mockResolvedValue({
-    events: [mcpEvent, forgedEvent], sequence: 3, next_cursor: 3, gap: false,
+    events: [mcpEvent, forgedEvent, wrongSession], sequence: 4, next_cursor: 4, gap: false,
   });
   render(<App />);
   await user.click(await screen.findByRole('button', { name: 'History' }));
   const history = within(screen.getByRole('dialog', { name: 'History' }));
-  await user.click(await history.findByText('Recorded event'));
+  await user.click((await history.findAllByText('Recorded event'))[0]);
   expect(history.queryByText(/untrusted-fixture-secret/)).toBeNull();
   await user.click(history.getByRole('button', { name: 'Capabilities' }));
   const observation = await history.findByText('MCP tool completed');

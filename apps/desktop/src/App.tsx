@@ -899,10 +899,13 @@ function mcpObservation(event: JournalEvent): McpObservation | undefined {
   const {state} = row;
   if (row.session_id !== event.aggregate_id || Object.keys(row).length !== mcpObservationFields.length + 1
       || (state !== 'started' && state !== 'completed' && state !== 'failed')) return;
-  const evidence = Object.fromEntries(mcpObservationFields.map(field => [field, row[field]]));
-  if (Object.values(evidence).some(value => typeof value !== 'string' || value.length === 0
+  const fields = mcpObservationFields.map(field => [field, row[field]] as const);
+  if (fields.some(([, value]) => typeof value !== 'string' || value.length === 0
       || value.length > 512 || /[\x00-\x1f\x7f]/.test(value))) return;
-  return {state, ...evidence as Omit<McpObservation, 'state'>};
+  const evidence = Object.fromEntries(fields) as Omit<McpObservation, 'state'>;
+  if (!/^[a-z0-9_-]{1,64}$/.test(evidence.server) || !/^[a-zA-Z0-9_.-]{1,64}$/.test(evidence.tool)
+      || !/^[a-f0-9]{64}$/.test(evidence.native_turn_ref) || !/^[a-f0-9]{64}$/.test(evidence.tool_call_ref)) return;
+  return {...evidence, state};
 }
 
 
