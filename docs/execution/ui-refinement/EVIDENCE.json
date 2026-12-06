@@ -1,0 +1,336 @@
+{
+  "base": "3cbc18168125e5966f113550ac0d917bf1bf7acc",
+  "verified_source_commit": "93de1232d525e4b66931ad482228e0e5cc78d579",
+  "verified_desktop_tree": "ef509e9983f79642d9bd568bf1d94c45066e3a74",
+  "architecture": "arm64",
+  "macos": "26.6.1",
+  "node": "v26.7.0",
+  "reference_sha256": "9c73ef090a752e3d2b02eb3f23339798e46aeacf8d5c03df6c693f304c5bbda3",
+  "fixture_sha256": "52312e34077982aae565e4a0e440af6336c33dd9a2babe23e882499381454c64",
+  "daemon_sha256": "0291dcc5a31298545bd3599b5d01741281e3fbe3db884dda33a1bcd7e117d6e3",
+  "frontend_checks": {
+    "typecheck": "passed",
+    "build": "passed",
+    "test_files": 116,
+    "tests_passed": 1615
+  },
+  "cdp": {
+    "browser": "149.0.7827.55",
+    "design": {
+      "surface": {
+        "x": 25,
+        "y": 53,
+        "width": 1398,
+        "height": 870,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "font": "14px",
+        "columns": "none"
+      },
+      "bar": {
+        "x": 25,
+        "y": 53,
+        "width": 1398,
+        "height": 56,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "font": "14px",
+        "columns": "none"
+      },
+      "grid": {
+        "x": 84,
+        "y": 144.90625,
+        "width": 1280,
+        "height": 412,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "font": "14px",
+        "columns": "200px 200px 200px 200px 200px 200px"
+      },
+      "card": {
+        "x": 84,
+        "y": 144.90625,
+        "width": 200,
+        "height": 198,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "4px",
+        "font": "14px",
+        "columns": "174px"
+      },
+      "ring": {
+        "x": 152,
+        "y": 161.40625,
+        "width": 64,
+        "height": 64,
+        "color": "rgb(229, 192, 123)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "50%",
+        "font": "14px",
+        "columns": "64px"
+      },
+      "composer": {
+        "x": 292,
+        "y": 725.046875,
+        "width": 864,
+        "height": 126,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "6px",
+        "font": "14px",
+        "columns": "none"
+      },
+      "dock": {
+        "x": 25,
+        "y": 869,
+        "width": 1398,
+        "height": 54,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "font": "14px",
+        "columns": "none"
+      }
+    },
+    "desktop": {
+      "surface": {
+        "x": 0,
+        "y": 0,
+        "width": 1398,
+        "height": 816,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "font": "14px",
+        "columns": "none"
+      },
+      "bar": {
+        "x": 0,
+        "y": 0,
+        "width": 1398,
+        "height": 56,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "font": "14px",
+        "columns": "none"
+      },
+      "grid": {
+        "x": 59,
+        "y": 91.90625,
+        "width": 1280,
+        "height": 1482,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "font": "14px",
+        "columns": "200px 200px 200px 200px 200px 200px"
+      },
+      "card": {
+        "x": 59,
+        "y": 91.90625,
+        "width": 200,
+        "height": 198,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgb(46, 52, 64)",
+        "radius": "4px",
+        "font": "14px",
+        "columns": "174px"
+      },
+      "ring": {
+        "x": 127,
+        "y": 108.40625,
+        "width": 64,
+        "height": 64,
+        "color": "rgb(163, 179, 204)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "50%",
+        "font": "14px",
+        "columns": "64px"
+      },
+      "composer": {
+        "x": 267,
+        "y": 672.046875,
+        "width": 864,
+        "height": 126,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "6px",
+        "font": "14px",
+        "columns": "none"
+      },
+      "dock": {
+        "x": 0,
+        "y": 816,
+        "width": 1398,
+        "height": 54,
+        "color": "rgb(220, 223, 228)",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "font": "14px",
+        "columns": "none"
+      }
+    },
+    "writes": {
+      "draft_confirmed": true,
+      "skill_events": 1,
+      "version_only_calls": 2,
+      "owner_confirmation": "browser test fixture"
+    },
+    "columns_by_width": {
+      "1100": 6,
+      "960": 5,
+      "780": 4,
+      "600": 3,
+      "390": 2,
+      "320": 2
+    },
+    "ipc_observations": [
+      [
+        "background_status",
+        ""
+      ],
+      [
+        "client_recovery_list",
+        ""
+      ],
+      [
+        "command_validation_policies_list",
+        ""
+      ],
+      [
+        "command_validations_list",
+        ""
+      ],
+      [
+        "connections_list",
+        ""
+      ],
+      [
+        "data_validation_policies_list",
+        ""
+      ],
+      [
+        "data_validations_list",
+        ""
+      ],
+      [
+        "events_subscribe",
+        ""
+      ],
+      [
+        "grants_list",
+        ""
+      ],
+      [
+        "hosts_list",
+        ""
+      ],
+      [
+        "hosts_registration_pending",
+        "CAPABILITY_UNSUPPORTED"
+      ],
+      [
+        "managed_mcps_list",
+        ""
+      ],
+      [
+        "managed_skills_list",
+        ""
+      ],
+      [
+        "projects_list",
+        ""
+      ],
+      [
+        "sessions_get",
+        ""
+      ],
+      [
+        "sessions_list",
+        ""
+      ],
+      [
+        "system_snapshot",
+        ""
+      ],
+      [
+        "system_snapshot",
+        "DAEMON_UNAVAILABLE"
+      ],
+      [
+        "tasks_get",
+        ""
+      ],
+      [
+        "tasks_history",
+        ""
+      ],
+      [
+        "validation_policies_list",
+        ""
+      ],
+      [
+        "validations_list",
+        ""
+      ],
+      [
+        "workspaces_list",
+        ""
+      ],
+      [
+        "workspaces_resolve",
+        ""
+      ]
+    ],
+    "page_errors": []
+  },
+  "visual_evidence": {
+    "local_directory": "artifacts/ui-refinement-cdp/captures",
+    "sha256": {
+      "app-capabilities.png": "f5bb791f2cc14dff55fa86f0b28ce59673ad8c636bc720ca6fa2716e1142a6c0",
+      "app-card-hover.png": "2694445ebde6cd7f910c08295081084913e7e6702cc9e93ed485a3d7b503682a",
+      "app-composer-focus.png": "299bad3fd992f359408496916c2b830826df99fc22c3bef4be3025f6de340e69",
+      "app-execution.png": "2fac6ff6c83011c0f08618659ddbaaff81df2740d671d28586d913ce8f87fdeb",
+      "app-history-320.png": "b8f62049b5d52f33b1c668255e1fa0030e6042ed0b4c3f1826eedc9b7532cc7d",
+      "app-history-390.png": "c5b6a9c30e8affd79600f2e2c251a3bd8232dc6a52b1617fb0ee826dcd97d341",
+      "app-history-evidence.png": "7d4ad4ee119bf61b22cea9d6f940c92d1f7464819b67122e2b5deddaa4bd4dd9",
+      "app-history.png": "d1f72c21fc481c77734d2decdaa025a71e2b17aa2e1bc5c7f543a5b17cda58b0",
+      "app-home-320.png": "fa0a42189dfb4594a5e3c9f36a3d56fdfaeb9399d3fda50ee2db1a7dd87514d9",
+      "app-home-390.png": "d98d0c1e0a1b274489ac587e697d8b6f7b9ed92ff2cf4536b59e00f281b2ed60",
+      "app-home.png": "c28857bf02b87926ceaed482bfea3ca6555b75b54977c6c02e0481857be744a0",
+      "app-mcp.png": "7adb378958eb53f8b6a535ffac4263f7a88c7d270ac2a98f3ed09258c261cae7",
+      "app-offline-320.png": "634903adfb495a0c7a0cbfdbc640839dc15cf5402e99a5e9403f2aca17fce8b6",
+      "app-quick.png": "78fd93d34fd5e712b623a4f33f43fbcb3203c498803e5ba7c2838aeea3bfe3c0",
+      "app-search.png": "820b66d09d500586178d264e32c39aea7133363041035cf482ddbd3a9e4bd355",
+      "app-settings-主机.png": "ee73e278721b3aaa44e8abb0b0f7626df99d87a572dd893035e1c7000168c765",
+      "app-settings-后台.png": "b21fd4d6c60fc732da125c4d7ff74aee186297bbddf4261057d16938f7f4f235",
+      "app-settings-恢复.png": "9b1a2a3acb967d9d8bf7ac26482426e622a9b2cefd2e34da9eab8e2b27fd4224",
+      "app-settings.png": "c403b1347576985585e2909ac2aa8d83354935eb814a422d860e8aa001d225a8",
+      "app-skill-review.png": "2a5a38067365f652c72e165b204731a3503627d160b46819d98d8d91cedb1438",
+      "app-skill.png": "05c7d1e202901a4021f508f6f7a399f321ea3c1b59434682bb177f689c1d588c",
+      "app-specification.png": "7a0968df36eb18de1c91f46ce611dd01eb70f8a8d5fd3807d909c659b5cae46b",
+      "app-task.png": "84940caf70e8863f4f49285eecd8eb2acdc1c7580202941e4a0edf272cc2c0ee",
+      "before-home.png": "541f623fd69758048ef6eb954d33f705715d572e103a05f32e456b587796caaa",
+      "design-history.png": "dbf077b182ac665dec6cebfc373b284657ba57375c594b91ac436262bedb9340",
+      "design-home.png": "2d5f9aa1e01c75a450b6b174ee1259ea37e0aa15527e70cc714b2e3cc8757539",
+      "design-settings.png": "afc6fc1d3db6670aaec2edf8bd849fad0c0eda6758c27873d458f01a80fc8626",
+      "design-task.png": "ad56712a9381fd64787e4183a55944dfe2b36a227b1768fa7b07dd7ac00f2ca9"
+    }
+  },
+  "independent_review": {
+    "source_and_screenshots": "completed",
+    "findings_fixed": [
+      "Agent attribution by recorded session",
+      "Task heading focus",
+      "History category reset",
+      "Draft action accessible label",
+      "Skill and MCP field grid"
+    ]
+  },
+  "native_webview": "not_run_in_this_checkpoint",
+  "real_provider_model_calls": 0
+}
