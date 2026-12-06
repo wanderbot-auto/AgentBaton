@@ -5,8 +5,19 @@ export interface ManagedMcpSummary extends ManagedMcpServer {executable_sha256:s
 export interface ManagedMcpProfile {connection_id:string;connection_revision:number;config_revision:string;runtime_plan_digest:string;sandbox_mode:'read-only'|'workspace-write';approval_policy:'untrusted'|'on-request';has_managed_skill:boolean;managed_mcp:ManagedMcpSummary|null;runtime_connected:null;runtime_used:null}
 export interface ManagedMcpRequest {base_connection_id:string;expected_base_revision:number;new_name:string;operation:'replace'|'remove';server:ManagedMcpServer|null}
 export interface ManagedMcpPreview {base:ManagedMcpProfile;operation:'replace'|'remove';new_name:string;server:ManagedMcpSummary|null;policy_unchanged:true;preview_digest:string}
-export interface ManagedMcpSelection {request:ManagedMcpRequest;expected_preview_digest:string}
-export interface ManagedMcpCatalog {profiles:ManagedMcpProfile[];unavailable:Array<{connection_id:string;name:string;code:string}>}
+export interface ManagedMcpSelection {request:ManagedMcpRequest;expected_preview_digest:string;diagnostic_policy?:'automatic'|'disable_base'}
+const diagnosticStates = ['pending', 'checking', 'available', 'failed', 'needs_authorization', 'unsupported', 'disabled', 'outcome_unknown'] as const;
+export type ManagedMcpDiagnosticState = typeof diagnosticStates[number];
+export interface ManagedMcpDiagnosticStatus {
+  connection_id: string;
+  config_revision: string;
+  state: ManagedMcpDiagnosticState;
+  diagnostic_id: string | null;
+  last_checked_at_ms: number | null;
+  outcome: string | null;
+  configured_tools_seen: string[];
+}
+export interface ManagedMcpCatalog {profiles:ManagedMcpProfile[];unavailable:Array<{connection_id:string;name:string;code:string}>;diagnostics?:ManagedMcpDiagnosticStatus[]}
 export interface ManagedMcpReceipt {connection:NamedConnection;profile:ManagedMcpProfile;request_key:string;preview_digest:string;base_connection_id:string;base_connection_revision:number;operation:'replace'|'remove'}
 const bad=():never=>{throw new Error('Managed MCP response could not be verified');};
 const hash=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -26,7 +37,42 @@ export function parseManagedMcpReceipt(v:unknown,selection:ManagedMcpSelection,p
  return {...r,connection:c,profile:p} as unknown as ManagedMcpReceipt;
 }
 export const managedMcpsApi={
- list:async():Promise<ManagedMcpCatalog>=>{const v=row(await request<unknown>('managed_mcps_list'),['profiles','unavailable']);if(!Array.isArray(v.profiles)||!Array.isArray(v.unavailable)||v.profiles.length+v.unavailable.length>1000)return bad();const profiles=v.profiles.map(parseManagedMcpProfile),unavailable=v.unavailable.map(value=>{const item=row(value,['connection_id','name','code']);if(!text(item.connection_id,256)||!item.connection_id||!text(item.name,256)||!['INPUT_CHANGED','CAPABILITY_UNSUPPORTED'].includes(item.code as string))return bad();return item as ManagedMcpCatalog['unavailable'][number];});const ids=[...profiles.map(p=>p.connection_id),...unavailable.map(p=>p.connection_id)];if(new Set(ids).size!==ids.length)return bad();return {profiles,unavailable};},
+ list: async (): Promise<ManagedMcpCatalog> => {
+   const raw = await request<unknown>('managed_mcps_list');
+   const hasDiagnostics = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'diagnostics');
+   const v = row(raw, hasDiagnostics ? ['profiles', 'unavailable', 'diagnostics'] : ['profiles', 'unavailable']);
+   if (!Array.isArray(v.profiles) || !Array.isArray(v.unavailable) || v.profiles.length + v.unavailable.length > 1000) return bad();
+   const profiles = v.profiles.map(parseManagedMcpProfile);
+   const unavailable = v.unavailable.map(value => {
+     const item = row(value, ['connection_id', 'name', 'code']);
+     if (!text(item.connection_id, 256) || !item.connection_id || !text(item.name, 256)
+       || !['INPUT_CHANGED', 'CAPABILITY_UNSUPPORTED'].includes(item.code as string)) return bad();
+     return item as ManagedMcpCatalog['unavailable'][number];
+   });
+   const ids = [...profiles.map(p => p.connection_id), ...unavailable.map(p => p.connection_id)];
+   if (new Set(ids).size !== ids.length) return bad();
+   if (!hasDiagnostics) return {profiles, unavailable};
+   if (!Array.isArray(v.diagnostics) || v.diagnostics.length > profiles.length) return bad();
+   const byId = new Map(profiles.map(profile => [profile.connection_id, profile]));
+   const diagnostics = v.diagnostics.map(value => {
+     const item = row(value, ['connection_id', 'config_revision', 'state', 'diagnostic_id',
+       'last_checked_at_ms', 'outcome', 'configured_tools_seen']);
+     const profile = typeof item.connection_id === 'string' ? byId.get(item.connection_id) : undefined;
+     const allowed = profile?.managed_mcp?.enabled_tools;
+     const tools = item.configured_tools_seen;
+     if (!profile || !allowed || profile.config_revision !== item.config_revision
+       || !diagnosticStates.includes(item.state as ManagedMcpDiagnosticState)
+       || (item.diagnostic_id !== null && (!text(item.diagnostic_id, 64) || !/^[a-f0-9-]{36}$/.test(item.diagnostic_id)))
+       || (item.last_checked_at_ms !== null && (!integer(item.last_checked_at_ms, 1) || item.last_checked_at_ms > 8.64e15))
+       || (item.outcome !== null && (!text(item.outcome, 64) || !/^[a-z_]+$/.test(item.outcome)))
+       || !Array.isArray(tools) || !tools.every(tool => toolName(tool) && allowed.includes(tool))
+       || new Set(tools).size !== tools.length || (item.state !== 'available' && tools.length > 0)
+       || (item.state === 'available' && (item.outcome !== 'enumerated' || item.last_checked_at_ms === null || item.diagnostic_id === null))) return bad();
+     return item as unknown as ManagedMcpDiagnosticStatus;
+   });
+   if (new Set(diagnostics.map(item => item.connection_id)).size !== diagnostics.length) return bad();
+   return {profiles, unavailable, diagnostics};
+ },
  preview:async(selection:ManagedMcpRequest,base:ManagedMcpProfile)=>parseManagedMcpPreview(await request<unknown>('managed_mcp_preview',{request:selection}),selection,base),
  create:async(selection:ManagedMcpSelection,preview:ManagedMcpPreview,base:NamedConnection,key:string)=>parseManagedMcpReceipt(await request<unknown>('managed_mcp_create',{selection,idempotencyKey:key}),selection,preview,base,key),
  find:async(selection:ManagedMcpSelection,preview:ManagedMcpPreview,base:NamedConnection,key:string)=>{const v=await request<unknown>('managed_mcp_find',{request:{request_key:key}});return v===null?null:parseManagedMcpReceipt(v,selection,preview,base,key);},

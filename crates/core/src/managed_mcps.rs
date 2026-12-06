@@ -9,6 +9,8 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 #[path = "managed_mcps/diagnostics.rs"]
 pub mod diagnostics;
+#[path = "managed_mcps/automatic.rs"]
+mod automatic;
 const MARKER: &str = "baton-managed-codex-mcp";
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -30,6 +32,30 @@ pub struct ManagedMcpRequest {
 pub struct ManagedMcpSelection {
     pub request: ManagedMcpRequest,
     pub expected_preview_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic_policy: Option<ManagedMcpDiagnosticPolicy>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagedMcpDiagnosticPolicy {
+    Automatic,
+    DisableBase,
+}
+
+impl ManagedMcpSelection {
+    pub fn approval_scope(&self) -> &'static str {
+        if self.diagnostic_policy.is_some() {
+            "new_managed_connection_with_diagnostic_policy"
+        } else {
+            "new_managed_connection_version_probe_only"
+        }
+    }
+
+    pub fn valid_diagnostic_policy(&self) -> bool {
+        self.diagnostic_policy != Some(ManagedMcpDiagnosticPolicy::Automatic)
+            || self.request.operation == ManagedMcpOperation::Replace
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,6 +130,8 @@ pub struct ManagedMcpUnavailable {
 pub struct ManagedMcpCatalog {
     pub profiles: Vec<ManagedMcpProfile>,
     pub unavailable: Vec<ManagedMcpUnavailable>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<automatic::DiagnosticStatus>,
 }
 fn changed() -> CoreError {
     CoreError::new(
@@ -353,11 +381,19 @@ impl Store {
         let mut catalog = ManagedMcpCatalog {
             profiles: vec![],
             unavailable: vec![],
+            diagnostics: vec![],
         };
         for id in ids {
             let c = read_connection(&self.conn, &id)?;
             match profile(&c) {
-                Ok(p) => catalog.profiles.push(p),
+                Ok(p) => {
+                    if let Some(server) = &p.managed_mcp {
+                        if let Some(status) = automatic::status(&self.conn, &p, server)? {
+                            catalog.diagnostics.push(status);
+                        }
+                    }
+                    catalog.profiles.push(p);
+                }
                 Err(e) if matches!(e.code.as_str(), "INPUT_CHANGED" | "CAPABILITY_UNSUPPORTED") => {
                     catalog.unavailable.push(ManagedMcpUnavailable {
                         connection_id: c.id,
@@ -385,6 +421,9 @@ impl Store {
         key: &str,
     ) -> Result<ApprovalProposal> {
         key_valid(key)?;
+        if !s.valid_diagnostic_policy() {
+            return Err(invalid("Automatic diagnostics require a configured MCP server"));
+        }
         if let Some(p) = super::managed_creation_recovery::proposal_replay(
             &mut self.conn,
             "managed_mcp",
@@ -397,7 +436,7 @@ impl Store {
         if p.preview.preview_digest != s.expected_preview_digest {
             return Err(changed());
         }
-        let snapshot = json!({"intent":s,"preview":p.preview,"base_connection":p.base,"base_connection_digest":digest(&p.base)?,"after_plan":p.plan,"after_plan_digest":p.plan.plan_digest().map_err(crate::runtime_config::config_error)?,"source_binding":p.source_binding,"request_key":key,"scope":"new_managed_connection_version_probe_only","warning":"This native stdio executable may perform local or network I/O outside Baton isolation. Only selected tools use prompt approval; unsupported interactive approvals are denied. No credentials or model settings are imported. A new execution grant is required; connected and used remain unknown."});
+        let snapshot = json!({"intent":s,"preview":p.preview,"base_connection":p.base,"base_connection_digest":digest(&p.base)?,"after_plan":p.plan,"after_plan_digest":p.plan.plan_digest().map_err(crate::runtime_config::config_error)?,"source_binding":p.source_binding,"request_key":key,"scope":s.approval_scope(),"warning":"This native stdio executable may perform local or network I/O outside Baton isolation. Only selected tools use prompt approval; unsupported interactive approvals are denied. No credentials or model settings are imported. A new execution grant is required; connected and used remain unknown."});
         self.persist_proposal("managed_mcp", snapshot, key)
     }
     pub fn finalize_managed_mcp(&mut self, id: &str, revision: u64) -> Result<Value> {
@@ -435,6 +474,9 @@ impl Store {
         }
         let selection: ManagedMcpSelection =
             serde_json::from_value(proposal.snapshot["intent"].clone()).map_err(|_| changed())?;
+        if !selection.valid_diagnostic_policy() || proposal.snapshot["scope"] != selection.approval_scope() {
+            return Err(changed());
+        }
         let p = prepare(&tx, &selection.request)?;
         if p.preview.preview_digest != selection.expected_preview_digest
             || json!(p.preview) != proposal.snapshot["preview"]
@@ -490,6 +532,14 @@ impl Store {
             params![c.id, encode(&c)?],
         )
         .map_err(db_error)?;
+        if let Some(policy) = selection.diagnostic_policy {
+            automatic::retire(&tx, &p.base.id)?;
+            if policy == ManagedMcpDiagnosticPolicy::Automatic {
+                automatic::authorize(
+                    &tx, &result.profile, id, p.source_binding["identity"].clone(),
+                )?;
+            }
+        }
         event(
             &tx,
             &c.id,
