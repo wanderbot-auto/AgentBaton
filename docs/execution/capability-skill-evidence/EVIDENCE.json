@@ -1,0 +1,59 @@
+{
+  "base": "f48a0e6a85e14b0784f9b1372b5c88510152ad0e",
+  "product": "7a723658255313bf024fec669d84586ecfe68d1e",
+  "requirements": [
+    "AB-CAP-001",
+    "AB-CAP-003",
+    "AB-CAP-007"
+  ],
+  "platform": {
+    "arch": "arm64",
+    "macOS": "26.6.1"
+  },
+  "verification": [
+    {
+      "command": "bash scripts/collab.sh run -- cargo test --offline -p agentbaton-core --lib managed_skills",
+      "result": "passed",
+      "log": "artifacts/verification/core-skill-bounded.log",
+      "sha256": "686afb6f9f724c7e4778d941c04ee01e71cf624a533c38a6311e03f1f4a8cce2",
+      "passed": 6,
+      "kind": "Core SQLite and generated local App Server sessions"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- npm --prefix apps/desktop test -- managed-skills-api.test.ts ManagedSkills.test.tsx ManagedSkills.entry.test.tsx",
+      "result": "passed",
+      "log": "artifacts/verification/renderer-focused.log",
+      "sha256": "6e1ce401f24720b9ffea62f04d0099307eb538387f2e974ae187b3b82bf094b1",
+      "passed": 21,
+      "files": 3,
+      "kind": "Renderer contracts and app entry"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- npm --prefix apps/desktop test",
+      "result": "passed",
+      "log": "artifacts/verification/renderer-full.log",
+      "sha256": "85bce6a9c9b08b4aa16828b441180df11aca0a61533c325e9f04d32981a4986c",
+      "passed": 1581,
+      "files": 111,
+      "kind": "Full renderer regression"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- npm --prefix apps/desktop run build",
+      "result": "passed",
+      "log": "artifacts/verification/desktop-build.log",
+      "sha256": "a39ff9ac1274b370d272f13047131e137ab050e861dbc63126231c9cb9db0fd7",
+      "kind": "Production renderer build"
+    }
+  ],
+  "checks": [
+    "git diff --check",
+    "rustfmt --check",
+    "scripts/collab.sh scope",
+    "scripts/collab.sh preview origin/collab/remove-background-recovery-settings"
+  ],
+  "pending": [
+    "Provider full-text read evidence",
+    "Provider usage evidence",
+    "Unified native desktop and CDP acceptance on the integration candidate"
+  ]
+}

@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[path = "codex_mcp_evidence.rs"]
+mod mcp_evidence;
+
 fn protocol(error: ProtocolError) -> TransportFailure {
     TransportFailure::protocol(error)
 }
@@ -114,6 +117,7 @@ struct PendingTurn {
     deadline: Instant,
     cancel_requested: bool,
     interrupt_sent: bool,
+    mcp_evidence: mcp_evidence::McpTurnEvidence,
 }
 pub struct CodexProcess {
     io: OwnedProcessIo,
@@ -329,6 +333,7 @@ impl CodexProcess {
             deadline: Instant::now() + self.timeout,
             cancel_requested: false,
             interrupt_sent: false,
+            mcp_evidence: mcp_evidence::McpTurnEvidence::default(),
         });
         self.threads.get_mut(thread).unwrap().state = TurnState::Running;
         if let Err(e) = self
@@ -451,27 +456,53 @@ impl CodexProcess {
             }
             "item/started" | "item/completed" => {
                 let thread = text(&params, "threadId")?;
-                self.observe_turn(thread, text(&params, "turnId")?)?;
+                let turn_id = text(&params, "turnId")?;
+                self.observe_turn(thread, turn_id)?;
                 let item = params
                     .get("item")
                     .ok_or_else(|| protocol(ProtocolError::InvalidParams))?;
                 let id = text(item, "id")?;
-                let kind =
-                    match item["type"].as_str() {
-                        Some(
-                            "commandExecution" | "fileChange" | "mcpToolCall" | "dynamicToolCall",
-                        ) if method == "item/started" => UpdateKind::ToolCall {
-                            tool_call_id: id.into(),
-                        },
-                        Some(
-                            "commandExecution" | "fileChange" | "mcpToolCall" | "dynamicToolCall",
-                        ) => UpdateKind::ToolCallUpdate {
-                            tool_call_id: id.into(),
-                        },
-                        _ => UpdateKind::Opaque {
-                            native_kind: method.into(),
-                        },
+                if item["type"] == "mcpToolCall" {
+                    // Keep the generic tool signal for existing consumers,
+                    // including the planning lane's rejection of tool activity.
+                    let tool_call_id = mcp_evidence::call_ref(id);
+                    let tool_signal = if method == "item/started" {
+                        UpdateKind::ToolCall { tool_call_id }
+                    } else {
+                        UpdateKind::ToolCallUpdate { tool_call_id }
                     };
+                    self.emit(thread, tool_signal)?;
+                    let pending = self.pending.as_mut().unwrap();
+                    if pending.terminal.is_none() {
+                        if let Some(observation) = pending.mcp_evidence.observe(
+                            method,
+                            &params,
+                            turn_id,
+                            id,
+                            pending.response_received,
+                        ) {
+                            self.emit(thread, UpdateKind::McpToolObserved { observation })?;
+                        }
+                    }
+                    return self.maybe_interrupt();
+                }
+                let kind = match item["type"].as_str() {
+                    Some("commandExecution" | "fileChange" | "dynamicToolCall")
+                        if method == "item/started" =>
+                    {
+                        UpdateKind::ToolCall {
+                            tool_call_id: id.into(),
+                        }
+                    }
+                    Some("commandExecution" | "fileChange" | "dynamicToolCall") => {
+                        UpdateKind::ToolCallUpdate {
+                            tool_call_id: id.into(),
+                        }
+                    }
+                    _ => UpdateKind::Opaque {
+                        native_kind: method.into(),
+                    },
+                };
                 self.emit(thread, kind)?;
             }
             _ => {
@@ -599,7 +630,11 @@ impl CodexProcess {
                 {
                     return Err(protocol(ProtocolError::InvalidParams));
                 }
-                self.pending.as_mut().unwrap().response_received = true;
+                let pending = self.pending.as_mut().unwrap();
+                pending.response_received = true;
+                for observation in pending.mcp_evidence.acknowledge() {
+                    self.emit(thread, UpdateKind::McpToolObserved { observation })?;
+                }
                 self.maybe_interrupt()
             })();
             if let Err(e) = handled {

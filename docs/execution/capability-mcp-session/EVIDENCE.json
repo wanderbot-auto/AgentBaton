@@ -1,0 +1,74 @@
+{
+  "base": "f48a0e6a85e14b0784f9b1372b5c88510152ad0e",
+  "product_commit": "0a416f9a0f550007c7d7d9319d35c3cb0d56a1ea",
+  "activation": "AB-START-001",
+  "requirements": [
+    "AB-CAP-004",
+    "AB-CAP-007"
+  ],
+  "environment": {
+    "macos": "26.6.1",
+    "arch": "arm64",
+    "rustc": "1.91.1"
+  },
+  "pinned_schema": {
+    "url": "https://raw.githubusercontent.com/openai/codex/970111f6cb62cc02fe36a82ea7d71b37a2889c97/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json",
+    "sha256": "f50e158c34ac55c5cc67c5493df539f1c07b603bd5dd2100a7393eefb62a3e20",
+    "checked_variants": [
+      "v2/ThreadItem(mcpToolCall)",
+      "v2/ItemStartedNotification",
+      "v2/ItemCompletedNotification",
+      "v2/McpToolCallStatus"
+    ]
+  },
+  "runs": [
+    {
+      "command": "bash scripts/collab.sh run -- cargo test --offline --locked -p agentbaton-providers -- --test-threads=1",
+      "exit_code": 0,
+      "passed": 104,
+      "log": "artifacts/capability-mcp-session/provider-full.log",
+      "log_sha256": "e0fdd96e85c7e04b1e24d0a966679469eed0f1e93340532927ca1f89804ddaf2"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- cargo test --offline --locked -p agentbaton-providers --test native_codex -- --test-threads=1",
+      "exit_code": 0,
+      "passed": 24,
+      "log": "artifacts/capability-mcp-session/provider-tests.log",
+      "log_sha256": "a154b5412bf873bd6a36e39c887ff77c67781ecc3d2810e31b4d034de7062a0a"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- cargo test --offline --locked -p agentbaton-core --test sessions_ipc managed_mcp_protocol_observations_bind_to_each_original_turn_in_sqlite -- --test-threads=1",
+      "exit_code": 0,
+      "passed": 1,
+      "log": "artifacts/capability-mcp-session/sessions-mcp.log",
+      "log_sha256": "2bcd0b8fd70562c8a2c1e82b65571f3dcbd994f5ca2b92f81c0e17ffa5951a60"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- cargo test --offline --locked -p agentbaton-core --test sessions_ipc unmanaged_native_session_does_not_attribute_mcp_calls_to_a_configured_server -- --test-threads=1",
+      "exit_code": 0,
+      "passed": 1,
+      "log": "artifacts/capability-mcp-session/sessions-unmanaged.log",
+      "log_sha256": "db907cec4529e1a4779cafd347cf2ff8d5f8c945e075dffdec06b13de6961bf6"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- cargo test --offline --locked -p agentbaton-core --test sessions_ipc native_codex_fixture_is_bound_to_verified_runtime_and_real_turn_terminal -- --test-threads=1",
+      "exit_code": 0,
+      "passed": 1,
+      "log": "artifacts/capability-mcp-session/sessions-baseline-native.log",
+      "log_sha256": "28b43cc2e9994ddb0f444a2d38c038bfcb18fc7bf620c982236ce4ee37119989"
+    },
+    {
+      "command": "bash scripts/collab.sh run -- cargo test --offline --locked -p agentbaton-core --test sessions_ipc real_session_turns_survive_ui_requests_and_never_imply_acceptance -- --test-threads=1",
+      "exit_code": 0,
+      "passed": 1,
+      "log": "artifacts/capability-mcp-session/sessions-baseline-acp.log",
+      "log_sha256": "afb1ca9822ea444a86fa1358ce95cbf0a8b16e6153b655de155085c98e84bce1"
+    }
+  ],
+  "validation_dimensions": {
+    "generated_provider_contract": "passed",
+    "local_daemon_unix_ipc_sqlite": "passed",
+    "real_codex_models": "not_run",
+    "desktop_ui": "integration_owner"
+  }
+}

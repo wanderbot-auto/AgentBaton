@@ -4,7 +4,7 @@ import {beforeEach,expect,it,vi} from 'vitest';
 import {ManagedSkills,createManagedSkillUiState} from './ManagedSkills';
 import {managedSkillsApi,type ManagedSkillPreview,type ManagedSkillReceipt} from './managed-skills-api';
 import {sessionApi} from './session-api';
-import {managedSkillFixture} from './managed-skills-test-fixtures';
+import {managedSkillFixture, managedSkillMaterialization} from './managed-skills-test-fixtures';
 import {DaemonError} from './api';
 vi.mock('./recovery-center-api',async original=>({...await original<typeof import('./recovery-center-api')>(),recoveryCenterApi:{status:vi.fn()}}));
 vi.mock('./session-api',()=>({sessionApi:{connectionsList:vi.fn()}}));
@@ -29,3 +29,56 @@ it('uses markerless terminal history after null legacy find, never inferring aba
 it('releases only a verified terminal matching all original binding fields and retains entered draft',async()=>{const f=setup();vi.mocked(managedSkillsApi.create).mockRejectedValue(new Error('unknown'));render(<ManagedSkills {...f.props}/>);await select(f);await preview();confirm();await screen.findByRole('alert');const captured=f.props.uiState.pending!,binding=bindingOf(captured);for(const changed of [{request_key:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},{preview_digest:'f'.repeat(64)},{base_connection_id:'another-source'},{base_connection_revision:binding.base_connection_revision+1},{operation:'remove' as const},{kind:binding.kind==='managed_mcp'?'managed_skill' as const:'managed_mcp' as const}]){act(()=>publishRecoveryTerminal({binding:{...binding,...changed},state:'abandoned',connection:null}));expect(f.props.uiState.pending).toBe(captured);}act(()=>publishRecoveryTerminal({binding,state:'abandoned',connection:null}));expect(f.props.uiState.pending).toBeNull();expect(f.props.uiState.receipt).toBeNull();await waitFor(()=>expect(screen.getByRole('button',{name:'Preview managed configuration'})).toBeEnabled());expect(screen.getByLabelText('New connection name')).toHaveValue(f.request.new_name);});
 
 it('late known create failure cannot clear a newer pending intent after recovery released the old one',async()=>{const f=setup();let reject!:(error:Error)=>void;vi.mocked(managedSkillsApi.create).mockImplementation(()=>new Promise((_,fail)=>reject=fail));render(<ManagedSkills {...f.props}/>);await select(f);await preview();confirm();const captured=f.props.uiState.pending!;act(()=>publishRecoveryTerminal({binding:bindingOf(captured),state:'abandoned',connection:null}));const newer={...captured,key:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',inFlight:false};f.props.uiState.pending=newer;await act(async()=>reject(new DaemonError('USER_CANCELLED','cancelled','none')));expect(f.props.uiState.pending).toBe(newer);});
+
+it('shows separate configured, materialized, full text read, and use evidence for a read-only combined connection', async () => {
+  const f = setup();
+  const profile = {...f.result, read_only_reason: 'combined_mcp_profile' as const};
+  const evidence = managedSkillMaterialization(f.preview.skill!.sha256);
+  vi.mocked(sessionApi.connectionsList).mockResolvedValue([f.connection, {...f.derived, probe_state: 'ready'}]);
+  vi.mocked(managedSkillsApi.list).mockResolvedValue({profiles: [f.profile, profile], unavailable: []});
+  vi.mocked(managedSkillsApi.get).mockResolvedValueOnce({profile, materialization: evidence});
+  render(<ManagedSkills {...f.props}/>);
+
+  const summary = await screen.findByText('Configuration and runtime evidence');
+  const details = summary.closest('details')!;
+  details.open = true;
+  expect(screen.getByText('Managed source')).toBeVisible();
+  expect(screen.getByText(profile.config_revision)).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Configure'})).not.toBeInTheDocument();
+  await select(f);
+  expect(screen.queryByRole('option', {name: 'Codex with writing · ready'})).not.toBeInTheDocument();
+  expect(managedSkillsApi.get).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', {name: 'Check session snapshots'}));
+  expect(managedSkillsApi.get).toHaveBeenCalledExactlyOnceWith(profile);
+  expect(await screen.findByText('Materialized in a Baton session snapshot')).toBeVisible();
+  expect(screen.getByText(evidence.attempt_id)).toBeVisible();
+  expect(screen.getByText(evidence.snapshot_id)).toBeVisible();
+  expect(screen.getByText('Full text read by Provider: unknown · Actual use: unknown')).toBeVisible();
+  expect(managedSkillsApi.create).not.toHaveBeenCalled();
+});
+
+it('discards in-flight observations when the configured profile is refreshed', async () => {
+  const f = setup();
+  const profile = f.result;
+  vi.mocked(sessionApi.connectionsList).mockResolvedValue([{...f.derived, probe_state: 'ready'}]);
+  vi.mocked(managedSkillsApi.list).mockResolvedValue({profiles: [profile], unavailable: []});
+  let finish!: (value: Awaited<ReturnType<typeof managedSkillsApi.get>>) => void;
+  vi.mocked(managedSkillsApi.get).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<ManagedSkills {...f.props}/>);
+  (await screen.findByText('Configuration and runtime evidence')).closest('details')!.open = true;
+  fireEvent.click(screen.getByRole('button', {name: 'Check session snapshots'}));
+  expect(screen.getByRole('button', {name: 'Check session snapshots'})).toBeDisabled();
+
+  const current = {...profile, connection_revision: 2};
+  vi.mocked(sessionApi.connectionsList).mockResolvedValue([{...f.derived, revision: 2, probe_state: 'ready'}]);
+  vi.mocked(managedSkillsApi.list).mockResolvedValue({profiles: [current], unavailable: []});
+  vi.mocked(managedSkillsApi.get).mockResolvedValueOnce({profile: current, materialization: null});
+  fireEvent.click(screen.getByRole('button', {name: 'Refresh managed connections'}));
+  await waitFor(() => expect(screen.getByRole('button', {name: 'Check session snapshots'})).toBeEnabled());
+  await act(async () => finish({profile, materialization: managedSkillMaterialization(f.preview.skill!.sha256)}));
+  expect(screen.queryByText('Materialized in a Baton session snapshot')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: 'Check session snapshots'}));
+  expect(await screen.findByText('No matching recent session snapshot was found.')).toBeVisible();
+  expect(managedSkillsApi.get).toHaveBeenLastCalledWith(current);
+});

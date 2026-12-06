@@ -864,6 +864,7 @@ const eventLabels: Record<string, [string, string]> = {
   'session.update': ['Agent activity', 'Agent 活动'],
   'conversation.update': ['Agent activity', 'Agent 活动'],
   'session.turn_ended': ['Turn ended', '回合已结束'],
+  'session.runtime_bound': ['Runtime configuration bound', '已绑定运行时配置'],
 };
 const capabilityEventLabels: Record<string, [string, string]> = {
   'connection.managed_skill_created': ['Managed Skill connection recorded', '已记录托管 Skill 连接'],
@@ -876,6 +877,37 @@ const capabilityEventLabels: Record<string, [string, string]> = {
   'mcp_diagnostic.observed': ['MCP diagnostic recorded', '已记录 MCP 诊断结果'],
 };
 const capabilityKinds = /^(connection|mcp_diagnostic)\./;
+const managedMcpEvent = 'session.mcp_tool_observed';
+const mcpObservationLabels = {
+  started: ['MCP tool started', 'MCP 工具已开始'],
+  completed: ['MCP tool completed', 'MCP 工具已完成'],
+  failed: ['MCP tool failed', 'MCP 工具调用失败'],
+} as const;
+const mcpObservationFields = [
+  'session_id', 'turn_id', 'connection_id', 'attempt_id', 'config_revision',
+  'runtime_snapshot_id', 'native_turn_ref', 'tool_call_ref', 'server', 'tool',
+] as const;
+type McpObservation = Record<typeof mcpObservationFields[number], string> & {
+  state: keyof typeof mcpObservationLabels;
+};
+
+function mcpObservation(event: JournalEvent): McpObservation | undefined {
+  const {payload} = event;
+  if (event.kind !== managedMcpEvent || event.source !== 'provider_runtime'
+      || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+  const row = payload as Record<string, unknown>;
+  const {state} = row;
+  if (row.session_id !== event.aggregate_id || Object.keys(row).length !== mcpObservationFields.length + 1
+      || (state !== 'started' && state !== 'completed' && state !== 'failed')) return;
+  const fields = mcpObservationFields.map(field => [field, row[field]] as const);
+  if (fields.some(([, value]) => typeof value !== 'string' || value.length === 0
+      || value.length > 512 || /[\x00-\x1f\x7f]/.test(value))) return;
+  const evidence = Object.fromEntries(fields) as Omit<McpObservation, 'state'>;
+  if (!/^[a-z0-9_-]{1,64}$/.test(evidence.server) || !/^[a-zA-Z0-9_.-]{1,64}$/.test(evidence.tool)
+      || !/^[a-f0-9]{64}$/.test(evidence.native_turn_ref) || !/^[a-f0-9]{64}$/.test(evidence.tool_call_ref)) return;
+  return {...evidence, state};
+}
+
 
 function EventList({ events, empty, language, taskName, focusedEventId, focusRequest = 0, capabilityEvents, connectionName, filter = 'all' }: {
   events: JournalEvent[]; empty: string; language: Language; taskName: (id: string) => string | undefined;
@@ -899,7 +931,7 @@ function EventList({ events, empty, language, taskName, focusedEventId, focusReq
   for (const event of events) {
     if (filter === 'tasks' && !event.kind.startsWith('task.')
       || filter === 'messages' && !/^(session|conversation)\./.test(event.kind)
-      || filter === 'capabilities' && !capabilityKinds.test(event.kind)
+      || filter === 'capabilities' && !capabilityKinds.test(event.kind) && !mcpObservation(event)
       || filter === 'approvals' && !/^(approval|execution_grant)\./.test(event.kind)) continue;
     const previous = groups.at(-1);
     if (event.kind.endsWith('.update') && previous?.[0].kind === event.kind && previous[0].aggregate_id === event.aggregate_id) previous.push(event);
@@ -909,16 +941,20 @@ function EventList({ events, empty, language, taskName, focusedEventId, focusReq
   return <section className="events">
     {groups.length ? <ul ref={list} className="journal-list">{groups.reverse().map(group => {
     const event = group.at(-1)!;
-    const label = (eventLabels[event.kind] ?? (capabilityEvents ? capabilityEventLabels[event.kind] : undefined))?.[zh ? 1 : 0] ?? (zh ? '已记录事件' : 'Recorded event');
+    const mcp = mcpObservation(event);
+    const titles = mcp ? mcpObservationLabels[mcp.state] : eventLabels[event.kind] ?? (capabilityEvents ? capabilityEventLabels[event.kind] : undefined);
+    const label = titles?.[zh ? 1 : 0] ?? (zh ? '已记录事件' : 'Recorded event');
     const date = new Date(event.occurred_at);
     const name = taskName(event.aggregate_id) ?? (capabilityEvents && capabilityKinds.test(event.kind) ? connectionName?.(event.aggregate_id) : undefined);
     return <li key={event.event_id}><details><summary>
       {capabilityEvents && <span className="workspace-event-chevron" aria-hidden="true" />}
-      <span className="journal-title">{label}{group.length > 1 ? ` ×${group.length}` : ''}</span>{name && <span className="journal-object">{name}</span>}
+      <span className="journal-title">{label}{group.length > 1 ? ` ×${group.length}` : ''}</span>{mcp && <span className="journal-object">{mcp.server} / {mcp.tool}</span>}{name && <span className="journal-object">{name}</span>}
       {capabilityEvents ? <WorkspaceTime timestamp={event.occurred_at} language={language} /> :
         <time dateTime={event.occurred_at}>{Number.isNaN(+date) ? '—' : time.format(date)}</time>}
     </summary>{group.map(entry => <section id={`journal-event-${entry.event_id}`} key={entry.event_id}>
-      <p><code>{entry.kind}</code> <code>#{entry.sequence}</code> <time>{entry.occurred_at}</time></p><pre>{JSON.stringify(entry, null, 2)}</pre>
+      <p><code>{entry.kind}</code> <code>#{entry.sequence}</code> <time>{entry.occurred_at}</time></p>{entry.kind === managedMcpEvent
+        ? mcp && <pre>{JSON.stringify({...entry, payload: mcp}, null, 2)}</pre>
+        : <pre>{JSON.stringify(entry, null, 2)}</pre>}
     </section>)}</details></li>;
   })}</ul> : <p>{filter === 'all' ? empty : labels.empty}</p>}</section>;
 }

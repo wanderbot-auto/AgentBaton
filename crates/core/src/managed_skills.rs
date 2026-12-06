@@ -37,6 +37,11 @@ pub struct ManagedSkillSummary {
     pub instruction_bytes: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagedSkillReadOnlyReason {
+    CombinedMcpProfile,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManagedSkillProfile {
     pub connection_id: String,
@@ -48,7 +53,28 @@ pub struct ManagedSkillProfile {
     pub managed_skill: Option<ManagedSkillSummary>,
     pub runtime_loaded: Option<bool>,
     pub runtime_used: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only_reason: Option<ManagedSkillReadOnlyReason>,
 }
+/// Historical Baton runtime materialization, recorded before Provider dispatch.
+#[derive(Debug, Serialize)]
+struct ManagedSkillMaterialization {
+    session_id: String,
+    attempt_id: String,
+    session_created_at: String,
+    snapshot_id: String,
+    snapshot_digest: String,
+    skill_sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ManagedSkillDetails {
+    #[serde(flatten)]
+    profile: ManagedSkillProfile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime_materialization: Option<ManagedSkillMaterialization>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManagedSkillPreview {
@@ -114,9 +140,6 @@ fn read_connection(db: &Connection, id: &str) -> Result<ProviderConnection> {
     }
     Ok(c)
 }
-fn text(skill: &SelectedSkill) -> Result<String> {
-    Ok(skill.instruction_text().to_owned())
-}
 fn summary(plan: &RuntimePlan) -> Result<Option<ManagedSkillSummary>> {
     if plan.skills.is_empty() {
         return Ok(None);
@@ -124,19 +147,28 @@ fn summary(plan: &RuntimePlan) -> Result<Option<ManagedSkillSummary>> {
     if !crate::runtime_config::is_managed_codex_skill_plan(plan)? {
         return Err(changed());
     }
-    let s = &plan.skills[0];
-    let instruction = text(s)?;
-    let (name, description) = instruction_only_skill_metadata(&s.directory_name, &instruction)
+    describe_skill(&plan.skills[0]).map(Some)
+}
+fn describe_skill(s: &SelectedSkill) -> Result<ManagedSkillSummary> {
+    let instruction = s.instruction_text();
+    let (name, description) = instruction_only_skill_metadata(&s.directory_name, instruction)
         .map_err(crate::runtime_config::config_error)?;
-    Ok(Some(ManagedSkillSummary {
+    Ok(ManagedSkillSummary {
         directory_name: s.directory_name.clone(),
         name,
         description,
         sha256: s.provenance.sha256.clone(),
         instruction_bytes: instruction.len() as u64,
-    }))
+    })
 }
 fn profile(c: &ProviderConnection) -> Result<ManagedSkillProfile> {
+    let result = readable_profile(c)?;
+    if result.read_only_reason.is_some() {
+        return Err(changed());
+    }
+    Ok(result)
+}
+fn readable_profile(c: &ProviderConnection) -> Result<ManagedSkillProfile> {
     if c.provider != "codex" {
         return Err(CoreError::new(
             "CAPABILITY_UNSUPPORTED",
@@ -144,6 +176,21 @@ fn profile(c: &ProviderConnection) -> Result<ManagedSkillProfile> {
         ));
     }
     let plan = crate::runtime_config::approved_plan(c)?;
+    let (managed_skill, read_only_reason) = if plan.mcp_servers.is_empty() {
+        (summary(&plan)?, None)
+    } else {
+        // Approved MCP plans may preserve exactly one already-approved Skill.
+        // Viewing that Skill must not enable a write flow on the combined plan.
+        if c.protocol_route != ProtocolRoute::CodexAppServer
+            || !crate::runtime_config::is_managed_codex_mcp_plan(&plan)?
+        {
+            return Err(changed());
+        }
+        (
+            plan.skills.first().map(describe_skill).transpose()?,
+            Some(ManagedSkillReadOnlyReason::CombinedMcpProfile),
+        )
+    };
     let enum_text = |v: Value| v.as_str().map(str::to_owned).ok_or_else(changed);
     Ok(ManagedSkillProfile {
         connection_id: c.id.clone(),
@@ -154,9 +201,10 @@ fn profile(c: &ProviderConnection) -> Result<ManagedSkillProfile> {
             .map_err(crate::runtime_config::config_error)?,
         sandbox_mode: enum_text(json!(plan.codex.sandbox))?,
         approval_policy: enum_text(json!(plan.codex.approval_policy))?,
-        managed_skill: summary(&plan)?,
+        managed_skill,
         runtime_loaded: None,
         runtime_used: None,
+        read_only_reason,
     })
 }
 struct Prepared {
@@ -299,12 +347,78 @@ pub(super) fn committed(
     c.profile = current_profile;
     Ok(c)
 }
+fn recent_materialization(
+    db: &Connection,
+    profile: &ManagedSkillProfile,
+) -> Result<Option<ManagedSkillMaterialization>> {
+    let Some(skill) = &profile.managed_skill else {
+        return Ok(None);
+    };
+    // Bound the input rowids before joining because the sessions table has no
+    // connection index. Decode only matching records from within this recent slice.
+    let mut query = db
+        .prepare(
+            "SELECT s.id,r.attempt_id,s.document,r.document
+             FROM sessions s CROSS JOIN session_runtime_snapshots r ON r.session_id=s.id
+             WHERE s.rowid IN (SELECT rowid FROM sessions ORDER BY rowid DESC LIMIT 256)
+                 AND s.connection_id=?1 AND r.config_revision=?2
+                 AND octet_length(s.document)<=1048576
+                 AND octet_length(r.document)<=1048576
+             ORDER BY s.rowid DESC LIMIT 16",
+        )
+        .map_err(db_error)?;
+    let mut rows = query
+        .query(params![profile.connection_id, profile.config_revision])
+        .map_err(db_error)?;
+    let uuid = |value: &str| Uuid::parse_str(value).is_ok_and(|parsed| parsed.to_string() == value);
+    while let Some(row) = rows.next().map_err(db_error)? {
+        let session_id = row.get::<_, String>(0).map_err(db_error)?;
+        let attempt_id = row.get::<_, String>(1).map_err(db_error)?;
+        let session: ManagedSession = decode(&row.get::<_, String>(2).map_err(db_error)?)?;
+        let binding: crate::RuntimeBinding = decode(&row.get::<_, String>(3).map_err(db_error)?)?;
+        if session.id != session_id
+            || session.connection_id != profile.connection_id
+            || session.attempt_id != attempt_id
+            || binding.session_id != session_id
+            || binding.attempt_id != attempt_id
+            || binding.connection_config_revision != profile.config_revision
+            || binding.plan_digest != profile.runtime_plan_digest
+            || session.runtime_snapshot.as_ref() != Some(&binding)
+            || !uuid(&session_id)
+            || !uuid(&attempt_id)
+            || !uuid(&binding.snapshot.id)
+            || binding.snapshot.digest.len() != 64
+            || !binding
+                .snapshot
+                .digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            continue;
+        }
+        return Ok(Some(ManagedSkillMaterialization {
+            session_id,
+            attempt_id,
+            session_created_at: session.created_at,
+            snapshot_id: binding.snapshot.id,
+            snapshot_digest: binding.snapshot.digest,
+            skill_sha256: skill.sha256.clone(),
+        }));
+    }
+    Ok(None)
+}
+
 impl Store {
     pub fn preview_managed_skill(&self, r: &ManagedSkillRequest) -> Result<ManagedSkillPreview> {
         Ok(prepare(&self.conn, r)?.preview)
     }
-    pub fn get_managed_skill_profile(&self, id: &str) -> Result<ManagedSkillProfile> {
-        profile(&read_connection(&self.conn, id)?)
+    pub fn get_managed_skill_profile(&self, id: &str) -> Result<ManagedSkillDetails> {
+        let profile = readable_profile(&read_connection(&self.conn, id)?)?;
+        let runtime_materialization = recent_materialization(&self.conn, &profile)?;
+        Ok(ManagedSkillDetails {
+            profile,
+            runtime_materialization,
+        })
     }
     pub fn list_managed_skill_profiles(&self) -> Result<ManagedSkillCatalog> {
         let mut q=self.conn.prepare("SELECT id FROM connections WHERE json_extract(document,'$.provider')='codex' ORDER BY rowid LIMIT 257").map_err(db_error)?;
@@ -325,7 +439,7 @@ impl Store {
         };
         for id in ids {
             let c = read_connection(&self.conn, &id)?;
-            match profile(&c) {
+            match readable_profile(&c) {
                 Ok(p) => catalog.profiles.push(p),
                 Err(e) if matches!(e.code.as_str(), "INPUT_CHANGED" | "CAPABILITY_UNSUPPORTED") => {
                     catalog.unavailable.push(ManagedSkillUnavailable {

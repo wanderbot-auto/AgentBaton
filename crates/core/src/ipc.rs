@@ -2,6 +2,10 @@
 use crate::{
     client_recovery_journal::{ClientRecoveryJournal, TaskMessageIntent},
     conversations::ConversationSupervisor,
+    sessions::managed_mcps::diagnostics::{
+        ManagedMcpDiagnosticRequest, ManagedMcpDiagnosticWorker, OwnerConfirmedMcpDiagnostic,
+        PendingMcpDiagnostic,
+    },
     sessions::Supervisor,
     storage::Store,
     CoreError, Result,
@@ -84,6 +88,12 @@ pub(crate) fn factory_history_query(
         crate::factory::FactoryHistoryQuery::List(query)
     };
     Ok(Some((request.request_id, query)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManagedMcpDiagnosticId {
+    diagnostic_id: String,
 }
 
 #[derive(Deserialize)]
@@ -684,6 +694,7 @@ pub struct Daemon {
     factory_fatal_error: Option<CoreError>,
     graph_workers: crate::goal_store::GraphWorkers,
     integration_workers: crate::integration::IntegrationWorkers,
+    mcp_diagnostics: ManagedMcpDiagnosticWorker,
 }
 impl Daemon {
     fn has_provider_workers(&self) -> bool {
@@ -752,8 +763,36 @@ impl Daemon {
             factory_fatal_error: None,
             graph_workers: Default::default(),
             integration_workers: Default::default(),
+            mcp_diagnostics: Default::default(),
         })
     }
+    /// In-process entry for an owner-review adapter. The serialized IPC
+    /// dispatcher has no route for constructing or submitting native approval.
+    pub fn preview_managed_mcp_diagnostic(
+        &self,
+        request: &ManagedMcpDiagnosticRequest,
+    ) -> Result<PendingMcpDiagnostic> {
+        self.store.preview_managed_mcp_diagnostic(request)
+    }
+
+    pub fn start_managed_mcp_diagnostic(
+        &mut self,
+        approval: OwnerConfirmedMcpDiagnostic,
+    ) -> Result<String> {
+        let runtime = self.socket.parent().ok_or_else(invalid)?;
+        self.mcp_diagnostics.start(&mut self.store, approval, runtime)
+    }
+
+    pub fn cancel_managed_mcp_diagnostic(&self, diagnostic_id: &str) -> Result<()> {
+        self.mcp_diagnostics.request_cancel_exact(diagnostic_id)
+    }
+
+    /// An update adapter must check this inside its maintenance boundary.
+    /// A lost live worker cannot clear an unresolved durable launch intent.
+    pub fn has_pending_managed_mcp_diagnostic(&self) -> Result<bool> {
+        Ok(self.mcp_diagnostics.has_work() || self.store.has_unresolved_managed_mcp_diagnostic()?)
+    }
+
     pub fn run(mut self, stop: Arc<AtomicBool>) -> Result<()> {
         #[cfg(debug_assertions)]
         let _diagnostic_flush = goal_diagnostics::FlushOnDrop::enter();
@@ -764,6 +803,10 @@ impl Daemon {
         while !stop.load(Ordering::Relaxed) {
             self.supervisor.tick(&mut self.store)?;
             self.conversations.tick(&mut self.store)?;
+            // A transient receipt-write failure keeps the original observation
+            // owned for retry. The durable slot blocks another admission even
+            // if the worker disappears before delivering an observation.
+            let _ = self.mcp_diagnostics.tick(&mut self.store);
             // A terminal owned Goal turn committed by this outer service pass
             // must reach the original fresh stop policy before expensive ticks.
             // This hint selects no new work and is never a stop/join receipt.
@@ -862,6 +905,7 @@ impl Daemon {
             ));
         }
         self.integration_workers.shutdown_stages(&mut self.store)?;
+        self.mcp_diagnostics.shutdown(&mut self.store)?;
         self.data_workers.shutdown(&mut self.store)?;
         self.command_workers.shutdown(&mut self.store)?;
         self.supervisor.shutdown(&mut self.store)?;
@@ -1184,6 +1228,11 @@ impl Daemon {
                 let marker: crate::client_recovery_journal::ClientRecoveryMarker=params(r.params)?;
                 // No execution, Grant, budget reset or probe scheduling here.
                 Ok(json!(self.store.abandon_managed_creation(&marker)?))
+            }
+            "managed_mcps.diagnostic.get" => {
+                if r.expected_revision.is_some() || r.idempotency_key.is_some() { return Err(invalid()); }
+                let input: ManagedMcpDiagnosticId = params(r.params)?;
+                Ok(json!(self.store.get_managed_mcp_diagnostic(&input.diagnostic_id)?))
             }
             "managed_mcps.list" => {
                 if r.expected_revision.is_some() || r.idempotency_key.is_some() { return Err(invalid()); }
@@ -1824,6 +1873,7 @@ impl Drop for Daemon {
         self.history_workers.cancel_owned();
         self.integration_workers.stop_reads();
         self.integration_workers.stop_stages();
+        self.mcp_diagnostics.reap_owned_worker();
         // Consume the actual JoinHandle before unlinking the socket or
         // unlocking writer.lock, including early error/unwind paths.
         drop(self.integration_workers.join_reads());
@@ -2094,6 +2144,7 @@ fn is_read_only_method(method: Option<&str>) -> bool {
                 | "integrations.list"
                 | "managed_creations.get"
                 | "managed_creations.status"
+                | "managed_mcps.diagnostic.get"
                 | "managed_mcps.find"
                 | "managed_mcps.get"
                 | "managed_mcps.list"

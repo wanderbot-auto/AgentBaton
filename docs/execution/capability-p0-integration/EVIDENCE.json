@@ -1,0 +1,64 @@
+{
+  "base": "f48a0e6a85e14b0784f9b1372b5c88510152ad0e",
+  "combined_code": "de9b6da1d0e27bbb0d7a22d3118fcb3444895afd",
+  "reviewed_subagents": {
+    "mcp_session": "6fd67ec5a08b358cddff56df5ba154021abc8eea",
+    "mcp_diagnostics": "c429f72f4834720ea08058c5174b798edd400e60",
+    "skill_evidence": "9fabc90b7a1b9db55680c095659a70f437c2114f"
+  },
+  "native_environment": {
+    "macOS": "26.6.1",
+    "arch": "arm64"
+  },
+  "combined_checks": {
+    "native_library": {
+      "passed": 170,
+      "subprocess_only": 2
+    },
+    "frontend": {
+      "passed": 1582,
+      "files": 111,
+      "assets_built": true
+    },
+    "infrastructure": {
+      "passed": 1131,
+      "skipped": 16
+    },
+    "cli_and_daemon_build": "passed",
+    "core_managed": {
+      "passed": 32,
+      "log_sha256": "d5806ffb99eec22e1a1eb9238a4efbc994a176a7a20ef138f75f14fab0a12fe2"
+    },
+    "core_sessions_ipc": {
+      "passed": 2,
+      "log_sha256": "67c70d0358f76fcc1966c2e8d33b6801ce8921efc493f4a49dd2119f4eb2fe7d"
+    }
+  },
+  "local_daemon_cdp": {
+    "browser": "149.0.7827.55",
+    "persisted_mcp_observations": [
+      "started",
+      "completed"
+    ],
+    "matching_skill_snapshot": true,
+    "same_observations_after_restart": true,
+    "generated_provider_peer": true,
+    "report_sha256": "5500d2b65d2747e54e6c764b412ba238a7e2321c21a630df35651f23275571b1",
+    "fixture_runner_sha256": "47ad94e87f4c6b94cde70297184a802d5ca195e1fc20845ce7364d1ab2c6c12b",
+    "fixture_peer_sha256": "2e9a33ab014a24f9381e41a737bcdf819575ddb8a4e2bbcd1861671ab6fb66e4",
+    "screenshots_sha256": {
+      "capability-history.png": "484ab9791f4cb90f9a03bfdee3f3b614f588098a462cddedecfb5a978268f0c0",
+      "skill-evidence.png": "63ee508b86be7775c1b44c5ee3e7f4b2798d7459e66423e7bda918ba02e97b42",
+      "task-mcp-evidence.png": "b100f6e6ad6885a821ef96d4f33d6841f05facf8f88f45122ef60f021705357a"
+    }
+  },
+  "commands": [
+    "cargo build --locked --bin baton --bin batond",
+    "npm --prefix apps/desktop test",
+    "npm --prefix apps/desktop run build",
+    ".venv/bin/python -m unittest discover -s tests/infrastructure",
+    "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-smoke,custom-protocol --lib -- --test-threads=1",
+    "cargo test --locked -p agentbaton-core --lib managed_ -- --test-threads=1",
+    "cargo test --locked -p agentbaton-core --test sessions_ipc mcp_ -- --test-threads=1"
+  ]
+}

@@ -133,6 +133,27 @@ struct Session {
     prompt_request: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpToolObservationState {
+    Started,
+    Completed,
+    Failed,
+}
+
+/// A Native Codex item observation. Names are untrusted until matched against
+/// the exact worker's configured server and allowlist. IDs are digests so the
+/// opaque provider strings cannot become durable display data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpToolObservation {
+    pub native_turn_ref: String,
+    pub tool_call_ref: String,
+    pub server: String,
+    pub tool: String,
+    pub state: McpToolObservationState,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UpdateKind {
@@ -140,6 +161,7 @@ pub enum UpdateKind {
     AgentThought { text: String },
     ToolCall { tool_call_id: String },
     ToolCallUpdate { tool_call_id: String },
+    McpToolObserved { observation: McpToolObservation },
     PermissionDenied { tool_call_id: String },
     Opaque { native_kind: String },
 }

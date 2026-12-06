@@ -3,7 +3,7 @@
 use agentbaton_providers::connections::ProtocolRoute;
 use agentbaton_providers::driver::ManagedProviderProcess;
 use agentbaton_providers::transport::{ApprovedInstallation, FailureKind, SideEffectState};
-use agentbaton_providers::{TurnState, UpdateKind, MAX_FRAME_BYTES};
+use agentbaton_providers::{McpToolObservationState, TurnState, UpdateKind, MAX_FRAME_BYTES};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -23,6 +23,12 @@ def result(r,v): send({'id':r['id'],'result':v})
 def turn(status='inProgress',id=None): return {'id':id or 'turn-'+str(turn_count),'items':[],'status':status}
 def complete(status='completed',thread='thread-1',id=None):send({'method':'turn/completed','params':{'threadId':thread,'turn':turn(status,id)}})
 def delta(value='native text'):send({'method':'item/agentMessage/delta','params':{'threadId':'thread-1','turnId':'turn-'+str(turn_count),'itemId':'message-1','delta':value}})
+def mcp(method,status,call='secret-native-item',thread='thread-1',turn_id=None,tool='show.notes'):
+ params={'threadId':thread,'turnId':turn_id or turn()['id'],'item':{'type':'mcpToolCall','id':call,'server':'local_notes','tool':tool,'status':status,'arguments':['secret-arguments'],'result':None,'error':None}}
+ params['startedAtMs' if method=='item/started' else 'completedAtMs']=1
+ if status=='completed':params['item']['result']={'content':['secret-result']}
+ if status=='failed':params['item']['error']={'message':'secret-error'}
+ send({'method':method,'params':params})
 for line in sys.stdin:
  r=json.loads(line);record('client',r);m=r.get('method')
  assert 'jsonrpc' not in r
@@ -53,7 +59,20 @@ for line in sys.stdin:
   if mode=='error':send({'id':r['id'],'error':{'code':-32000,'message':'secret fixture error'}});continue
   if mode=='early_complete':complete();result(r,{'turn':turn()});continue
   if mode=='wrong_turn':complete(id='wrong-turn');result(r,{'turn':turn()});continue
+  if mode in ('mcp_observations','mcp_unacknowledged'):
+   mcp('item/started','inProgress')
+   if mode=='mcp_unacknowledged':result(r,{'turn':turn(id='wrong-turn')});continue
   result(r,{'turn':turn('completed' if mode=='ack_only' else 'inProgress')})
+  if mode=='mcp_observations':
+   mcp('item/started','inProgress')
+   mcp('item/completed','completed',tool='different-tool')
+   mcp('item/completed','inProgress')
+   mcp('item/completed','completed')
+   mcp('item/completed','completed')
+   mcp('item/completed','failed',call='second-call')
+   mcp('item/started','completed',call='bad-state')
+  if mode=='mcp_foreign_thread':mcp('item/started','inProgress',thread='different-thread');continue
+  if mode=='mcp_foreign_turn':mcp('item/started','inProgress',turn_id='wrong-turn');continue
   if mode in ('hang','cancel','interrupt_ack_only','cancel_race') or (mode=='late_interrupt_ack' and turn_count==1):continue
   if mode=='eof':open('side-effect','w').write('unknown effect');sys.exit(0)
   if mode=='malformed':print('invalid JSON',flush=True);continue
@@ -361,6 +380,70 @@ fn native_completion_can_precede_submission_response_but_ids_must_match() {
     assert!(p.wait_prompt(&t).is_err());
     assert!(p.diagnostics().process_reaped);
 }
+#[test]
+fn native_mcp_observations_have_correlated_states_without_provider_payloads() {
+    let (_dir, mut process) = start("mcp_observations");
+    let thread = process.new_session("binding").unwrap();
+    process.begin_prompt(&thread, "work").unwrap();
+    assert_eq!(process.wait_prompt(&thread).unwrap(), TurnState::Completed);
+
+    let updates = process.take_updates();
+    let observations = updates
+        .iter()
+        .filter_map(|update| {
+            assert_eq!(update.session_id, thread);
+            assert_eq!(update.local_binding, "binding");
+            match &update.kind {
+                UpdateKind::McpToolObserved { observation } => Some(observation),
+                _ => None,
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        observations
+            .iter()
+            .map(|event| event.state)
+            .collect::<Vec<_>>(),
+        [
+            McpToolObservationState::Started,
+            McpToolObservationState::Completed,
+            McpToolObservationState::Failed,
+        ]
+    );
+    assert!(observations
+        .iter()
+        .all(|event| event.server == "local_notes"
+            && event.tool == "show.notes"
+            && event.native_turn_ref == observations[0].native_turn_ref));
+    assert_eq!(observations[0].tool_call_ref, observations[1].tool_call_ref);
+    assert_ne!(observations[0].tool_call_ref, observations[2].tool_call_ref);
+    let normalized = serde_json::to_string(&updates).unwrap();
+    assert!(!normalized.contains("secret-"));
+    assert!(!normalized.contains("different-tool"));
+}
+
+#[test]
+fn native_mcp_observation_requires_the_acknowledged_active_thread_and_turn() {
+    for mode in [
+        "mcp_foreign_thread",
+        "mcp_foreign_turn",
+        "mcp_unacknowledged",
+    ] {
+        let (_dir, mut process) = start(mode);
+        let thread = process.new_session("binding").unwrap();
+        process.begin_prompt(&thread, "work").unwrap();
+        assert!(process.wait_prompt(&thread).is_err(), "{mode}");
+        assert!(
+            !process
+                .take_updates()
+                .iter()
+                .any(|update| { matches!(update.kind, UpdateKind::McpToolObserved { .. }) }),
+            "{mode}"
+        );
+        assert!(process.diagnostics().process_reaped);
+    }
+}
+
 #[test]
 fn native_permissions_are_denied_and_unknown_auth_callback_never_reads_identity() {
     let (_dir, mut p) = start("permission");

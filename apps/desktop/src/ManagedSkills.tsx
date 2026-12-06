@@ -7,8 +7,8 @@ import {sessionApi,type NamedConnection} from './session-api';
 import type {Language} from './i18n';
 import {sessionMessages} from './session-i18n';
 import {connectionMeetsFloor} from './connection-diagnostics-api';
-import {managedSkillsApi,profileMatchesConnection,type ManagedSkillCatalog,type ManagedSkillProfile,type ManagedSkillRequest,type ManagedSkillSelection,type ManagedSkillPreview,type ManagedSkillReceipt} from './managed-skills-api';
-import {managedSkillMessages} from './managed-skills-i18n';
+import {managedSkillsApi,profileMatchesConnection,type ManagedSkillCatalog,type ManagedSkillMaterialization,type ManagedSkillProfile,type ManagedSkillRequest,type ManagedSkillSelection,type ManagedSkillPreview,type ManagedSkillReceipt} from './managed-skills-api';
+import {managedSkillEvidenceMessages, managedSkillMessages} from './managed-skills-i18n';
 type Intent={selection:ManagedSkillSelection;preview:ManagedSkillPreview;base:NamedConnection;key:string;inFlight:boolean};
 export function createManagedSkillUiState(){return {pending:null as Intent|null,receipt:null as ManagedSkillReceipt|null,recovered:null as RecoveryStatus|null,listeners:new Set<()=>void>(),floors:new Map<string,NamedConnection>()};}
 function intentRecoveryBinding(intent:Intent):RecoveryBinding {return {kind:'managed_skill',request_key:intent.key,preview_digest:intent.selection.expected_preview_digest,base_connection_id:intent.selection.request.base_connection_id,base_connection_revision:intent.selection.request.expected_base_revision,operation:intent.selection.request.operation};}
@@ -16,9 +16,51 @@ function applyRecovery(uiState:ReturnType<typeof createManagedSkillUiState>,stat
 const saved=createManagedSkillUiState();
 subscribeRecoveryTerminals(status=>applyRecovery(saved,status));
 type Props={language:Language;connected:boolean;workspace?:boolean;uiState?:ReturnType<typeof createManagedSkillUiState>};
+type SnapshotState =
+  | {phase: 'idle' | 'checking' | 'error'}
+  | {phase: 'checked'; evidence: ManagedSkillMaterialization | null};
+
+function SkillRuntimeEvidence({language, available, profile}: {
+  language: Language;
+  available: boolean;
+  profile: ManagedSkillProfile;
+}) {
+  const t = managedSkillEvidenceMessages[language];
+  const [state, setState] = useState<SnapshotState>({phase: 'idle'});
+  const checking = state.phase === 'checking';
+
+  async function checkSnapshots() {
+    if (!available || checking) return;
+    setState({phase: 'checking'});
+    try {
+      const details = await managedSkillsApi.get(profile);
+      setState({phase: 'checked', evidence: details.materialization});
+    } catch {
+      setState({phase: 'error'});
+    }
+  }
+
+  const evidence = state.phase === 'checked' ? state.evidence : null;
+  return <>
+    <button type="button" disabled={!available || checking} onClick={() => void checkSnapshots()}>{t.check}</button>
+    {checking && <p role="status">{t.checking}</p>}
+    {state.phase === 'error' && <p role="alert">{t.error}</p>}
+    {state.phase === 'checked' && <p role="status">{evidence ? t.materialized : t.notObserved}</p>}
+    {evidence && <dl>
+      <div><dt>{t.session}</dt><dd><code>{evidence.session_id}</code></dd></div>
+      <div><dt>{t.attempt}</dt><dd><code>{evidence.attempt_id}</code></dd></div>
+      <div><dt>{t.created}</dt><dd><time dateTime={evidence.session_created_at}>{evidence.session_created_at}</time></dd></div>
+      <div><dt>{t.snapshot}</dt><dd><code>{evidence.snapshot_id}</code></dd></div>
+      <div><dt>{t.snapshotDigest}</dt><dd><code>{evidence.snapshot_digest}</code></dd></div>
+    </dl>}
+    <p>{t.nativeRead} · {t.actualUse}</p>
+  </>;
+}
+
 export function ManagedSkills({language,connected,workspace=false,uiState=saved}:Props){
  const t=managedSkillMessages[language],[connections,setConnections]=useState<NamedConnection[]>([]),[profiles,setProfiles]=useState<ManagedSkillProfile[]>([]),[unavailable,setUnavailable]=useState<ManagedSkillCatalog['unavailable']>([]),[baseId,setBaseId]=useState(''),[name,setName]=useState(''),[operation,setOperation]=useState<'replace'|'remove'>('replace'),[folder,setFolder]=useState(''),[preview,setPreview]=useState<{value:ManagedSkillPreview;request:ManagedSkillRequest;base:string;epoch:number;connection:NamedConnection}|null>(null),[ack,setAck]=useState(false),[loading,setLoading]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(''),[tick,setTick]=useState(0),[,render]=useState(0);
- const baseConnection=connections.find(c=>c.id===baseId),baseProfile=profiles.find(p=>p.connection_id===baseId),fingerprint=JSON.stringify([baseConnection,baseProfile,name,operation,folder,connected]),current=useRef(fingerprint),epoch=useRef(0),listSequence=useRef(0),mounted=useRef(false),readLock=useRef(false),connectedRef=useRef(connected);if(current.current!==fingerprint){current.current=fingerprint;++epoch.current;}connectedRef.current=connected;
+ const writableProfiles = profiles.filter(profile => !profile.read_only_reason);
+ const baseConnection=connections.find(c=>c.id===baseId),baseProfile=writableProfiles.find(p=>p.connection_id===baseId),fingerprint=JSON.stringify([baseConnection,baseProfile,name,operation,folder,connected]),current=useRef(fingerprint),epoch=useRef(0),listSequence=useRef(0),mounted=useRef(false),readLock=useRef(false),connectedRef=useRef(connected);if(current.current!==fingerprint){current.current=fingerprint;++epoch.current;}connectedRef.current=connected;
  const notify=()=>{for(const listener of uiState.listeners)listener();};
  useEffect(()=>{mounted.current=true;let observed=uiState.recovered;const listener=()=>{render(n=>n+1);if(observed!==uiState.recovered){observed=uiState.recovered;setPreview(null);setAck(false);setError('');setTick(n=>n+1);}};uiState.listeners.add(listener);const unsubscribe=uiState===saved?()=>{}:subscribeRecoveryTerminals(status=>applyRecovery(uiState,status));if(uiState.pending){const terminal=knownRecoveryTerminal(intentRecoveryBinding(uiState.pending));if(terminal)applyRecovery(uiState,terminal);}return()=>{mounted.current=false;++epoch.current;++listSequence.current;uiState.listeners.delete(listener);unsubscribe();};},[uiState]);
  useEffect(()=>{setPreview(null);setAck(false);readLock.current=false;setLoading(false);},[fingerprint]);
@@ -38,6 +80,7 @@ export function ManagedSkills({language,connected,workspace=false,uiState=saved}
  const reviewed=preview?.base===fingerprint&&preview.epoch===epoch.current&&ready&&connected;const receipt=uiState.receipt;
  const installed = profiles.filter(profile => profile.managed_skill);
  const status = sessionMessages[language];
+ const evidenceCopy = managedSkillEvidenceMessages[language];
  return <section aria-label={t.title} className={workspace ? "workspace-capability" : undefined}>
   <div className="section-heading"><h2>{t.title}</h2><button type="button" disabled={!connected} onClick={() => { edit(); setReady(false); setTick(n => n + 1); }}>{t.refresh}</button>{workspace && <button ref={addAction} type="button" className="primary" disabled={!connected} onClick={() => {
     if (!editor.current) return;
@@ -56,14 +99,23 @@ export function ManagedSkills({language,connected,workspace=false,uiState=saved}
     return <li key={profile.connection_id}>
       <div className="section-heading"><strong>{item.name}</strong><span className={`task-state state-${connection?.probe_state ?? "unknown"}`}>{workspace && <span className="status-dot" />}{connection?.probe_state === 'pending' ? status.connecting : connection ? status[connection.probe_state] : status.unknown}</span></div>
       <p><span>{connection?.name} · {copy.configured}</span></p>
-      <button type="button" disabled={!ready || !connected || connection?.probe_state !== 'ready'} onClick={() => {
+      {profile.read_only_reason ? <p>{evidenceCopy.readOnly}</p> : <button type="button" disabled={!ready || !connected || connection?.probe_state !== 'ready'} onClick={() => {
         edit(); setBaseId(profile.connection_id); setOperation('replace');
         if (editor.current) { editor.current.open = true; editor.current.querySelector('summary')?.focus(); }
-      }}>{copy.manage}</button>
+      }}>{copy.manage}</button>}
       <details><summary>{copy.details}</summary>
-        <p>{profile.config_revision} · {profile.sandbox_mode} / {profile.approval_policy}</p>
-        <p>{item.description}</p><p>{t.hash} · <code>{item.sha256}</code></p><p>{t.bytes} · {item.instruction_bytes}</p>
-        <p>{t.loaded}</p><p>{t.unproven}</p>
+        <p>{item.description}</p>
+        <dl>
+          <div><dt>{evidenceCopy.source}</dt><dd>{evidenceCopy.copy}</dd></div>
+          <div><dt>{evidenceCopy.revision}</dt><dd><code>{profile.config_revision}</code></dd></div>
+          <div><dt>{t.hash}</dt><dd><code>{item.sha256}</code></dd></div>
+          <div><dt>{t.bytes}</dt><dd>{item.instruction_bytes}</dd></div>
+          <div><dt>{t.policy}</dt><dd>{profile.sandbox_mode} / {profile.approval_policy}</dd></div>
+        </dl>
+        <SkillRuntimeEvidence
+          key={JSON.stringify([profile.connection_revision, profile.config_revision, item.sha256, tick])}
+          language={language} profile={profile} available={connected && ready}
+        />
       </details>
     </li>;
   })}</ul>
@@ -72,7 +124,7 @@ export function ManagedSkills({language,connected,workspace=false,uiState=saved}
       {workspace ? language === 'zh' ? '收起表单' : 'Collapse form' : copy.add}
     </summary>
     <div className="workspace-capability-fields">
-      <label>{t.base}<select value={baseId} disabled={!connected||!ready} onChange={e=>{edit();setBaseId(e.target.value);}}><option value="">{t.choose}</option>{profiles.map(p=>{const c=connections.find(c=>c.id===p.connection_id)!;return <option key={p.connection_id} value={p.connection_id} disabled={c.probe_state!=='ready'}>{c.name} · {c.probe_state}</option>;})}</select></label>
+      <label>{t.base}<select value={baseId} disabled={!connected||!ready} onChange={e=>{edit();setBaseId(e.target.value);}}><option value="">{t.choose}</option>{writableProfiles.map(p=>{const c=connections.find(c=>c.id===p.connection_id)!;return <option key={p.connection_id} value={p.connection_id} disabled={c.probe_state!=='ready'}>{c.name} · {c.probe_state}</option>;})}</select></label>
       <label>{t.name}<input value={name} maxLength={128} onChange={e=>{edit();setName(e.target.value);}}/></label>
       <label>{t.action}<select value={operation} onChange={e=>{edit();setOperation(e.target.value as 'replace'|'remove');}}><option value="replace">{t.replace}</option><option value="remove" disabled={!baseProfile?.managed_skill}>{t.remove}</option></select></label>
       {operation==='replace'&&

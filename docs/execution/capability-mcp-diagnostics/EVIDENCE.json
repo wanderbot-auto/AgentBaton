@@ -1,0 +1,24 @@
+{
+  "requirement": "AB-CAP-006",
+  "base": "f48a0e6a85e14b0784f9b1372b5c88510152ad0e",
+  "verified_source": "e50861e146fc3b8ff6a6e633cabf03d384d35af7",
+  "test_dimension": "Apple Silicon Core, real local Unix IPC and SQLite, generated local stdio child",
+  "macos_version": "26.6.1",
+  "architecture": "arm64",
+  "rustc": "rustc 1.91.1 (ed61e7d7e 2025-11-07)",
+  "command": "bash scripts/collab.sh run -- cargo test --locked -p agentbaton-core --lib managed_mcps -- --test-threads=1",
+  "passed": 18,
+  "failed": 0,
+  "verification_log": "artifacts/collab/managed-mcp-verified.log",
+  "verification_log_sha256": "1ed0724160e57d173075482f253c04cbc9aef5600fa2f46b7d1f1d96c4158735",
+  "prior_failure": {
+    "source": "10dbec0ad7a409d21995e68fdf80158a41d9dae2",
+    "passed": 17,
+    "failed": 1,
+    "reason": "The newly added real-daemon test did not set its generated SQLite file to private permissions. The daemon refused as designed. The test now prepares the required file permissions.",
+    "log": "artifacts/collab/managed-mcp-final.log",
+    "sha256": "81e0884dc10aff31a930d8dba7452060af607eabf19aeee9a0f1dc01822da5cf"
+  },
+  "real_provider_calls": false,
+  "native_desktop_review_verified": false
+}

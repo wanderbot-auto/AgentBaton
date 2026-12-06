@@ -127,6 +127,35 @@ for line in sys.stdin:
    text=r['params']['input'][0]['text']
    send({'id':i,'result':{'turn':{'id':native_pending,'items':[],'status':'inProgress'}}})
    if text in ('hang','ack_only'):continue
+   if text == 'emit-mcp-evidence':
+    import subprocess,tomllib
+    servers=tomllib.load(open(os.path.join(os.environ['CODEX_HOME'],'config.toml'),'rb')).get('mcp_servers',{})
+    def observe(method,call,tool,status,server='local_notes',result=None):
+     item={'type':'mcpToolCall','id':call,'server':server,'tool':tool,'status':status,'arguments':{'value':'PRIVATE-PROVIDER-ARGUMENT'},'result':result,'error':{'message':'PRIVATE-PROVIDER-ERROR'} if status=='failed' else None}
+     p={'threadId':'thread-fixture','turnId':native_pending,'item':item}
+     p['startedAtMs' if method=='item/started' else 'completedAtMs']=1
+     send({'method':method,'params':p})
+    observe('item/started','PRIVATE-NATIVE-CALL','read_note','inProgress')
+    observe('item/started','PRIVATE-NATIVE-CALL','read_note','inProgress')
+    if 'local_notes' in servers:
+     with subprocess.Popen([servers['local_notes']['command']],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as child:
+      def mcp(i,method,params):
+       child.stdin.write(json.dumps({'jsonrpc':'2.0','id':i,'method':method,'params':params})+'\n')
+       child.stdin.flush()
+       return json.loads(child.stdout.readline())
+      assert mcp(1,'initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'fixture','version':'1'}})['result']['protocolVersion']=='2025-06-18'
+      child.stdin.write(json.dumps({'jsonrpc':'2.0','method':'notifications/initialized'})+'\n')
+      child.stdin.flush()
+      assert [tool['name'] for tool in mcp(2,'tools/list',{})['result']['tools']]==['read_note','fail_note']
+      tool_result=mcp(3,'tools/call',{'name':'read_note','arguments':{}})['result']
+      assert tool_result['content'][0]['text']=='PRIVATE-MCP-RESULT'
+      assert mcp(4,'tools/call',{'name':'fail_note','arguments':{}})['error']['code']==-32000
+    else:tool_result={'content':[]}
+    observe('item/completed','PRIVATE-NATIVE-CALL','read_note','completed',result=tool_result)
+    observe('item/completed','PRIVATE-NATIVE-CALL','read_note','completed')
+    observe('item/completed','failed-note','fail_note','failed')
+    observe('item/completed','unapproved','outside_allowlist','completed')
+    observe('item/completed','unapproved-server','read_note','completed',server='unexpected_server')
    send({'method':'item/agentMessage/delta','params':{'threadId':'thread-fixture','turnId':native_pending,'itemId':'message-fixture','delta':'native-fixture:'+text}})
    send({'method':'turn/completed','params':{'threadId':'thread-fixture','turn':{'id':native_pending,'items':[],'status':'completed'}}})
   elif m=='turn/interrupt':
@@ -1427,6 +1456,171 @@ fn native_codex_fixture_is_bound_to_verified_runtime_and_real_turn_terminal() {
         json!({"session_id":ready["id"]}),
         |value| value["state"] == "stopped",
     );
+}
+
+#[test]
+fn managed_mcp_protocol_observations_bind_to_each_original_turn_in_sqlite() {
+    let mut f = Scenario::with_provider(10_000, "codex");
+    let python = Command::new("python3")
+        .args([
+            "-c",
+            "import os,sys;print(os.path.realpath(sys.executable))",
+        ])
+        .output()
+        .unwrap();
+    assert!(python.status.success());
+    let executable = f.root.join("local-notes");
+    let source = r#"
+import json,sys
+for line in sys.stdin:
+ r=json.loads(line);m=r['method']
+ if m=='notifications/initialized':continue
+ if m=='initialize': result={'protocolVersion':'2025-06-18','capabilities':{'tools':{}},'serverInfo':{'name':'local-notes-fixture','version':'1'}}
+ elif m=='tools/list':
+  result={'tools':[{'name':name,'inputSchema':{'type':'object'}} for name in ['read_note','fail_note']]}
+ elif m=='tools/call' and r['params']['name']=='read_note':
+  result={'content':[{'type':'text','text':'PRIVATE-MCP-RESULT'}]}
+ elif m=='tools/call' and r['params']['name']=='fail_note':
+  print(json.dumps({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'PRIVATE-MCP-RESULT-ERROR'}}),flush=True)
+  continue
+ else: raise AssertionError(m)
+ print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)
+"#;
+    std::fs::write(
+        &executable,
+        format!(
+            "#!{}\n{source}",
+            String::from_utf8_lossy(&python.stdout).trim()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let request = json!({
+        "base_connection_id":f.connection["id"],"expected_base_revision":f.connection["revision"],
+        "new_name":"Generated local MCP connection","operation":"replace",
+        "server":{"name":"local_notes","executable":executable,"enabled_tools":["read_note","fail_note"]},
+    });
+    let preview = result(
+        f.server
+            .request(json!({"method":"managed_mcps.preview","params":request})),
+    );
+    let proposal = result(f.server.request(json!({
+        "method":"managed_mcps.propose",
+        "params":{"request":request,"expected_preview_digest":preview["preview_digest"]},
+        "idempotency_key":"managed-mcp-proposal"
+    })));
+    let receipt = approve(&f.server, proposal);
+    let connections = wait(&f.server, "connections.list", json!({}), |rows| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == receipt["connection"]["id"] && row["probe_state"] == "ready")
+    });
+    f.connection = connections
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == receipt["connection"]["id"])
+        .unwrap()
+        .clone();
+    let grant_proposal = result(f.server.request(json!({
+        "method":"grants.propose",
+        "params":{"project_id":f.project["id"],"workspace_id":f.workspace["id"],
+            "connection_id":f.connection["id"],"max_attempts":1,"max_concurrency":1,"max_duration_ms":10000},
+        "idempotency_key":"grant-mcp-proposal"
+    })));
+    f.grant = approve(&f.server, grant_proposal);
+    let session = f.create();
+    let mut ready = f.ready(&session["id"]);
+    for key in ["mcp-turn-1", "mcp-turn-2"] {
+        f.send(&ready, "emit-mcp-evidence", key);
+        ready = f.ready(&session["id"]);
+        assert_eq!(ready["turn_state"], "completed");
+    }
+    f.cancel(&ready);
+    wait(
+        &f.server,
+        "sessions.get",
+        json!({"session_id":session["id"]}),
+        |s| s["state"] == "stopped",
+    );
+    let runtime = f.server.runtime.clone();
+    f.server.shutdown();
+    let reopened = Server::start(&runtime);
+    let events = result(
+        reopened.request(json!({"method":"events.subscribe","params":{"cursor":0,"limit":500}})),
+    );
+    let serialized = events.to_string();
+    assert!(!serialized.contains("PRIVATE-"), "{serialized}");
+    assert!(!serialized.contains("outside_allowlist"));
+    assert!(!serialized.contains("unexpected_server"));
+    let rows = events["events"].as_array().unwrap();
+    let observations: Vec<_> = rows
+        .iter()
+        .filter(|row| row["kind"] == "session.mcp_tool_observed")
+        .collect();
+    assert_eq!(observations.len(), 6, "{events}");
+    let queued: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["kind"] == "session.message_queued" && row["aggregate_id"] == session["id"]
+        })
+        .collect();
+    assert_eq!(queued.len(), 2);
+    for (group, queued) in observations.chunks_exact(3).zip(queued) {
+        let first = &group[0]["payload"];
+        for (index, (observation, state)) in group
+            .iter()
+            .zip(["started", "completed", "failed"])
+            .enumerate()
+        {
+            let data = &observation["payload"];
+            assert_eq!(observation["aggregate_id"], session["id"]);
+            assert_eq!(observation["source"], "provider_runtime");
+            assert_eq!(data["session_id"], session["id"]);
+            assert_eq!(data["turn_id"], queued["payload"]["turn_id"]);
+            assert_eq!(data["connection_id"], f.connection["id"]);
+            assert_eq!(data["attempt_id"], session["attempt_id"]);
+            assert_eq!(data["config_revision"], f.connection["config_revision"]);
+            assert_eq!(
+                data["runtime_snapshot_id"],
+                ready["runtime_snapshot"]["snapshot"]["id"]
+            );
+            assert_eq!(data["native_turn_ref"], first["native_turn_ref"]);
+            assert_eq!(data["native_turn_ref"].as_str().unwrap().len(), 64);
+            assert_eq!(data["tool_call_ref"].as_str().unwrap().len(), 64);
+            assert_eq!(data["server"], "local_notes");
+            assert_eq!(
+                data["tool"],
+                if index < 2 { "read_note" } else { "fail_note" }
+            );
+            assert_eq!(data["state"], state);
+        }
+        assert_eq!(first["tool_call_ref"], group[1]["payload"]["tool_call_ref"]);
+    }
+    assert_ne!(
+        observations[0]["payload"]["native_turn_ref"],
+        observations[3]["payload"]["native_turn_ref"]
+    );
+}
+
+#[test]
+fn unmanaged_native_session_does_not_attribute_mcp_calls_to_a_configured_server() {
+    let f = Scenario::with_provider(10_000, "codex");
+    let session = f.create();
+    let ready = f.ready(&session["id"]);
+    f.send(&ready, "emit-mcp-evidence", "mcp-turn-no-profile");
+    let ready = f.ready(&session["id"]);
+    assert_eq!(ready["turn_state"], "completed");
+    let events = result(
+        f.server
+            .request(json!({"method":"events.subscribe","params":{"cursor":0,"limit":500}})),
+    );
+    let serialized = events.to_string();
+    assert!(!serialized.contains("PRIVATE-"));
+    assert!(!serialized.contains("session.mcp_tool_observed"));
+    assert!(serialized.contains("tool_call_update"));
+    f.cancel(&ready);
 }
 
 #[test]
