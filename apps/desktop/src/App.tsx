@@ -43,7 +43,7 @@ type Filter = 'all' | 'active' | 'attention' | 'drafts' | 'done';
 type Tab = 'conversation' | 'artifacts' | 'details';
 type JournalFilter = 'all' | 'tasks' | 'messages' | 'approvals' | 'capabilities';
 type GoalRunTarget = { scopeId: string; runId: string; graph: boolean };
-type Dialog = 'projects' | 'execution' | 'search' | 'conversion' | 'standalone' | 'specification' | null;
+type Dialog = 'create' | 'projects' | 'execution' | 'search' | 'conversion' | 'standalone' | 'specification' | null;
 const activeStates = new Set(['queued', 'running', 'starting', 'ready']);
 const attentionStates = new Set(['outcome_unknown', 'unknown', 'cancel_requested', 'failed', 'awaiting_approval', 'awaiting_acceptance', 'blocked']);
 const finishedStates = new Set(['accepted', 'cancelled', 'failed', 'execution_succeeded', 'validation_passed']);
@@ -85,7 +85,7 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<'general' | 'background' | 'recovery' | 'hosts'>('general');
   const recovery=useRecoveryCenter(panel === 'settings');
   const hostRegistration = useHostRegistrationSession();
-  const [taskIntent,setTaskIntent] = useState<{taskId:string;projectId:string|undefined;action:TaskAction;key:string;goalRun?:GoalRunTarget}|null>(null);
+  const [taskIntent,setTaskIntent] = useState<{taskId:string;projectId:string|undefined;action:TaskAction;key:string;guided?:boolean;goalRun?:GoalRunTarget}|null>(null);
   const [detailsTaskId,setDetailsTaskId]=useState<string>();
   const [filter, setFilter] = useState<Filter>('all');
   const [tab, setTab] = useState<Tab>('conversation');
@@ -118,6 +118,8 @@ export function App() {
   const sendBusyRef=useRef(false);
   const changeSendBusy=useCallback((value:boolean)=>{sendBusyRef.current=value;setSendBusy(value);},[]);
   const [goal, setGoal] = useState('');
+  const [creation, setCreation] = useState<{ goal: string; projectId: string } | null>(null);
+  const [creationError, setCreationError] = useState('');
   const [quickSummary, setQuickSummary] = useState('');
   const [quickSummaryProject,setQuickSummaryProject] = useState<string|undefined>(undefined);
   const [conversionSummary, setConversionSummary] = useState('');
@@ -126,7 +128,8 @@ export function App() {
   const [recoveredMessages, setRecoveredMessages] = useState<TaskMessageReceipt[]>([]);
   const [messageRecoveryUnavailable, setMessageRecoveryUnavailable] = useState(false);
   const [uncertainSessions, setUncertainSessions] = useState<Set<string>>(() => new Set());
-  const createKey = useRef<string | null>(null);
+  const createInFlight = useRef(false);
+  const createKeys = useRef(new Map<string, string>());
   const messageKeys = useRef(new Map<string, string>());
   const refreshSequence = useRef(0);
   const pageScroll = useRef<HTMLDivElement>(null);
@@ -146,18 +149,9 @@ export function App() {
   useEffect(() => {
     if (selectedId) taskHeading.current?.focus({ preventScroll: true });
   }, [selectedId]);
-  const composer = useRef<HTMLTextAreaElement>(null);
-  const [composerFocusRequest, requestComposerFocus] = useState(0);
-  const handledComposerFocus = useRef(0);
-  useLayoutEffect(() => {
-    const field = composer.current;
-    if (handledComposerFocus.current === composerFocusRequest || view !== 'work' || selectedId || dialog || panel || !field || field.disabled) return;
-    handledComposerFocus.current = composerFocusRequest;
-    field.focus();
-  }, [busy, composerFocusRequest, dialog, panel, selectedId, sendBusy, status, view]);
   const sessionDetails = useRef<HTMLDetailsElement>(null);
   const selected = tasks.find(task => task.id === selectedId);
-  useEffect(()=>{setTaskIntent(null);setDetailsTaskId(undefined);},[selectedId]);
+  useEffect(()=>{setTaskIntent(current=>current?.taskId===selectedId?current:null);setDetailsTaskId(undefined);},[selectedId]);
   const selectedSessions = sessions.filter(session => session.task_id === selectedId);
   const readySessions=selectedSessions.filter(session=>session.state==='ready'&&session.project_id===selected?.project_id);
   const readySession=!messageRecoveryUnavailable&&selected&&taskAllowsExecution(selected)&&readySessions.length===1?readySessions[0]:undefined;
@@ -300,9 +294,10 @@ export function App() {
     try { localStorage.setItem('agentbaton.language', language); } catch { /* UI storage failure never changes execution authority. */ }
   }, [language]);
   const newTask = useCallback(() => {
-    setView('work'); setSelectedId(undefined); setGoal(''); setTab('conversation'); setDialog(null); createKey.current = null;
-    requestComposerFocus(current => current + 1);
-  }, []);
+    const project = projects.find(row => row.id === projectId);
+    setCreation(current => current?.goal.trim() ? current : { goal: '', projectId: project && !project.archived ? project.id : '' });
+    setDialog('create');
+  }, [projectId, projects]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (dialog || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
@@ -328,22 +323,47 @@ export function App() {
     document.addEventListener('keydown', shortcut);
     return () => document.removeEventListener('keydown', shortcut);
   }, [dialog, panel, selectedId, newTask, closeWorkspacePanel]);
-  function showError(e: unknown) {
-    setError((e instanceof Error ? e.message : String(e)) + (e instanceof DaemonError && e.sideEffectState === 'unknown' ? ` ${t.sideEffectUnknown}` : ''));
+  function errorText(e: unknown) {
+    return (e instanceof Error ? e.message : String(e)) + (e instanceof DaemonError && e.sideEffectState === 'unknown' ? ' ' + t.sideEffectUnknown : '');
   }
-  async function createTask(event?: React.SubmitEvent<HTMLFormElement>, summary?: string, projectOverride?: string) {
-    event?.preventDefault();
-    const text = (summary ?? goal).trim();
-    if (!text || busy || status !== 'connected') return;
-    setBusy(true); setError(''); createKey.current ??= crypto.randomUUID();
+  function showError(e: unknown) {
+    setError(errorText(e));
+  }
+  async function createTask(source: 'guide' | 'conversion', goalText: string, targetProject: string, configure = false) {
+    const text = goalText.trim();
+    if (!text || busy || createInFlight.current || status !== 'connected' ||
+      targetProject && (!projectById.has(targetProject) || projectById.get(targetProject)?.archived)) return;
+    const fingerprint = JSON.stringify([source, text, targetProject]);
+    const key = createKeys.current.get(fingerprint) ?? crypto.randomUUID();
+    createKeys.current.set(fingerprint, key);
+    const guide = source === 'guide';
+    const reportError = guide ? setCreationError : setError;
+    createInFlight.current = true;
+    setBusy(true);
+    reportError('');
     try {
-      const targetProject = projectOverride ?? projectId;
-      const task = targetProject ? await api.create(text, createKey.current, targetProject) : await api.create(text, createKey.current);
-      createKey.current = null; setGoal(''); if (summary !== undefined) { setQuickSummary(''); setQuickSummaryProject(undefined); }
-      setSelectedId(task.id); setView('work'); setTab('conversation'); setDialog(null);
-      await refresh();
-    } catch (e) { showError(e); }
-    finally { setBusy(false); }
+      const task = targetProject ? await api.create(text, key, targetProject) : await api.create(text, key);
+      createKeys.current.delete(fingerprint);
+      if (guide) setCreation(null);
+      else { setQuickSummary(''); setQuickSummaryProject(undefined); }
+      setTasks(current => current.some(row => row.id === task.id) ? current : [task, ...current]);
+      setGoal('');
+      setSelectedId(task.id);
+      setView('work');
+      setTab('conversation');
+      const continueToExecution = configure && !!task.project_id && task.project_id === targetProject;
+      setTaskIntent(continueToExecution ? { taskId: task.id, projectId: task.project_id, action: 'workspace', key, guided: true } : null);
+      setDialog(continueToExecution ? 'execution' : null);
+      await refresh(true);
+    } catch (e) {
+      if (e instanceof DaemonError && (e.sideEffectState === 'none' || e.sideEffectState === 'not_started')) {
+        createKeys.current.delete(fingerprint);
+      }
+      reportError(errorText(e));
+    } finally {
+      createInFlight.current = false;
+      setBusy(false);
+    }
   }
   async function sendTaskText(observedTask:Task,text:string,clearComposer=false) {
     const observed=readySession;
@@ -428,7 +448,7 @@ export function App() {
       desktopScroll.current = pageScroll.current?.scrollTop ?? 0;
       taskOrigin.current = id;
     }
-    eventRequestCursor.current = undefined; setSelectedId(id); setGoal(''); setTab('conversation'); setView('work'); setDialog(null); createKey.current = null;
+    eventRequestCursor.current = undefined; setSelectedId(id); setGoal(''); setTab('conversation'); setView('work'); setDialog(null);
   }
   function refreshLatestHistory() {
     eventRequestCursor.current = undefined;
@@ -471,7 +491,7 @@ export function App() {
       return;
     }
     eventRequestCursor.current = undefined;
-    setView(next); setSelectedId(undefined); setGoal(''); createKey.current = null;
+    setView(next); setSelectedId(undefined); setGoal('');
   }
   const filtered = tasks.filter(task => {
     const state = observedState(task);
@@ -505,15 +525,24 @@ export function App() {
   const intentTask=taskIntent&&selectedId===taskIntent.taskId?tasks.find(task=>task.id===taskIntent.taskId&&task.project_id===taskIntent.projectId):undefined;
   const zh = language === 'zh';
   const specificationTitle = zh ? '界面规格' : 'Interface specifications';
-  const closeDialog = () => setDialog(null);
+  const closeDialog = () => {
+    if (createInFlight.current && (dialog === 'create' || dialog === 'conversion')) return;
+    setDialog(null);
+    if (dialog === 'execution' && taskIntent?.guided) setTaskIntent(null);
+    if (dialog === 'create') setCreationError('');
+  };
   const progressFor = (task: Task) => task.state === 'draft' ? 0 : taskHasAcceptanceProjection(task) ? 100 : null;
   const selectedProgress = selected ? progressFor(selected) : null;
-  const composerAction = selected ? c.send : zh ? '创建草稿' : 'Create draft';
+  const showTaskComposer = showingCanvas && !!selected && status === 'connected' &&
+    tab === 'conversation' && (canCompose || !!goal && needsRecovery);
+  const creationProject = creation?.projectId ? projectById.get(creation.projectId) : undefined;
+  const canSaveCreation = status === 'connected' && !!creation?.goal.trim() && !busy &&
+    (!creation.projectId || !!creationProject && !creationProject.archived);
   const taskThreadConnections = new Map(selectedSessions.map(session => [session.id, connectionById.get(session.connection_id)?.name]));
   const statusLabel = zh ? '状态' : 'Status';
   const progressLabel = zh ? '完成进度' : 'Completion progress';
   const unknownProgress = zh ? '未知' : 'Unknown';
-  const dialogTitle = dialog === 'specification' ? specificationTitle : dialog === 'standalone' ? standaloneConversationMessages[language].title : dialog === 'projects' ? c.projectSettings : dialog === 'execution' ? c.execution : dialog === 'search' ? c.searchTasks : c.convertTitle;
+  const dialogTitle = dialog === 'create' ? c.newTask : dialog === 'specification' ? specificationTitle : dialog === 'standalone' ? standaloneConversationMessages[language].title : dialog === 'projects' ? c.projectSettings : dialog === 'execution' ? c.execution : dialog === 'search' ? c.searchTasks : c.convertTitle;
   const matches = query.trim() ? tasks.filter(task => task.goal.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : tasks;
   const eventPager = <>{windowReplacement && <p role="status">{windowReplacement === 'bytes' ? t.windowBudget : t.windowLimit}</p>}{byteLimitedPage && <p role="status">{t.bytePageLimit}</p>}{eventPageMore && <div className="event-page-controls"><p className="hint">{t.eventPageMore}</p><button onClick={() => void loadNextEvents()} disabled={busy || status !== 'connected' || eventRead === 'loading'}>{t.nextEvents}</button></div>}</>;
   const connectionLabel = status === 'disconnected' ? c.offline : t[status];
@@ -577,9 +606,8 @@ export function App() {
       <div className="location" />
       <button type="button" className="icon-button" aria-label={c.projectSettings} title={c.projectSettings} onClick={() => setDialog('projects')}><Icon name="folder" /></button>
       <button type="button" className="icon-button" aria-label={c.search} title={`${c.search} (⌘K)`} onClick={() => { setQuery(''); setDialog('search'); }}><Icon name="search" /></button>
-      {(!showingCanvas || selected) && <button type="button" className="icon-button" aria-label={c.newTask} title={`${c.newTask} (⌘N)`} onClick={newTask}><Icon name="plus" /></button>}
       <TaskNotifications tasks={tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} /></header>
-    <main className="main"><div ref={pageScroll} className={`page-scroll${showingCanvas ? ' has-composer' : ''}`}><div className="canvas">
+    <main className="main"><div ref={pageScroll} className={`page-scroll${showTaskComposer ? ' has-composer' : ''}`}><div className="canvas">
       {!panel && <RecoveryBanner language={language} controller={recovery} onOpen={openRecovery} />}
       {messageRecoveryUnavailable && <p role="status">{recoveryLabels.unavailable}</p>}
       {!selected && uncertainSessions.size > recoveredMessages.length && <p role="status">{recoveryLabels.pending}</p>}
@@ -598,39 +626,46 @@ export function App() {
           {filter !== 'all' && <button className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</button>}
           {projects.some(project => !project.archived) && <label className="workspace-project-filter">
             <span className="sr-only">{t.projects}</span>
-            <select value={projectId} onChange={event => { setProjectId(event.target.value); createKey.current = null; }}>
+            <select value={projectId} onChange={event => { setProjectId(event.target.value); }}>
               <option value="">{c.allProjects}</option>
               {projects.filter(project => !project.archived || project.id === projectId).map(project =>
                 <option key={project.id} value={project.id} disabled={project.archived}>{project.name}</option>)}
             </select>
           </label>}
         </div>}
-        {filtered.length > 0 ? <div className="task-grid">{filtered.map((task, index) => {
-          const session = sessionByTask.get(task.id);
-          const state = observedState(task);
-          const agent = session ? connectionById.get(session.connection_id)?.name : undefined;
-          const progress = session?.turn_state === 'completed' && state === 'running' ? [agent, c.replyRecorded].filter(Boolean).join(' · ') : undefined;
-          const taskState = <span className={`task-state state-${state}`}><span className="status-dot" />{stateText(state)}</span>;
-          const percent = progressFor(task);
-          const progressText = percent === null ? unknownProgress : percent + '%';
-          const description = [stateText(state), progressLabel + ' ' + progressText, progress].filter(Boolean).join(' · ');
-          return <button className="task-card" data-testid="task-card" data-task-id={task.id} data-state={state}
-            key={task.id} onClick={() => openTask(task.id)} onPointerMove={event => {
-              if (event.pointerType !== 'mouse') return;
-              const tile = event.currentTarget;
-              const bounds = tile.getBoundingClientRect();
-              tile.style.setProperty('--light-x', `${event.clientX - bounds.left}px`);
-              tile.style.setProperty('--light-y', `${event.clientY - bounds.top}px`);
-            }} onPointerLeave={event => {
-              event.currentTarget.style.removeProperty('--light-x');
-              event.currentTarget.style.removeProperty('--light-y');
-            }} title={task.goal} aria-label={c.openTask + ': ' + task.goal}
-            aria-description={description}>
-            <WorkspaceMeter value={percent} position={index} />
-            <h2>{task.goal}</h2>
-            {taskState}
-          </button>;
-        })}</div> : status === 'connected' && <p className="canvas-empty">
+        <div className="task-grid">
+          <button type="button" className="task-card new-task-card" data-testid="new-task-card" onClick={newTask} title={c.newTask + ' (⌘N)'}>
+            <span className="new-task-mark"><Icon name="plus" /></span>
+            <h2>{c.newTask}</h2>
+          </button>
+          {filtered.map((task, index) => {
+            const session = sessionByTask.get(task.id);
+            const state = observedState(task);
+            const agent = session ? connectionById.get(session.connection_id)?.name : undefined;
+            const progress = session?.turn_state === 'completed' && state === 'running' ? [agent, c.replyRecorded].filter(Boolean).join(' · ') : undefined;
+            const taskState = <span className={`task-state state-${state}`}><span className="status-dot" />{stateText(state)}</span>;
+            const percent = progressFor(task);
+            const progressText = percent === null ? unknownProgress : percent + '%';
+            const description = [stateText(state), progressLabel + ' ' + progressText, progress].filter(Boolean).join(' · ');
+            return <button className="task-card" data-testid="task-card" data-task-id={task.id} data-state={state}
+              key={task.id} onClick={() => openTask(task.id)} onPointerMove={event => {
+                if (event.pointerType !== 'mouse') return;
+                const tile = event.currentTarget;
+                const bounds = tile.getBoundingClientRect();
+                tile.style.setProperty('--light-x', `${event.clientX - bounds.left}px`);
+                tile.style.setProperty('--light-y', `${event.clientY - bounds.top}px`);
+              }} onPointerLeave={event => {
+                event.currentTarget.style.removeProperty('--light-x');
+                event.currentTarget.style.removeProperty('--light-y');
+              }} title={task.goal} aria-label={c.openTask + ': ' + task.goal}
+              aria-description={description}>
+              <WorkspaceMeter value={percent} position={index} />
+              <h2>{task.goal}</h2>
+              {taskState}
+            </button>;
+          })}
+        </div>
+        {filtered.length === 0 && status === 'connected' && <p className="canvas-empty">
           {filter === 'all' ? projectId ? c.emptyProject : c.emptyTasks : c.noMatches}
           {filter !== 'all' && <button type="button" className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</button>}
         </p>}
@@ -730,37 +765,62 @@ export function App() {
           </details>
         </div>}
       </div></section>}
-      {view === 'quick' && <QuickConversation workspace standalone={<button type="button" disabled={busy} onClick={()=>setDialog('standalone')}>{standaloneConversationMessages[language].entry}</button>} language={language} connected={status === 'connected'} busy={busy||sendBusy||messageRecoveryUnavailable} tasks={tasks} sessions={sessions} connections={connections} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} onBusy={changeSendBusy} refresh={()=>refresh(true)} summary={quickSummary} summaryProject={quickSummaryProject} onSummary={(text,sourceProject)=>{setQuickSummary(text);if(sourceProject!==undefined)setQuickSummaryProject(sourceProject);}} onConvert={(summary,sourceProject)=>{ const targetProject=sourceProject === undefined ? projectId : sourceProject === 'local' ? '' : sourceProject; setConversionProject(targetProject); setConversionSource(sourceProject); setConversionSummary(summary); createKey.current=null; setDialog('conversion'); }} />}
+      {view === 'quick' && <QuickConversation workspace standalone={<button type="button" disabled={busy} onClick={()=>setDialog('standalone')}>{standaloneConversationMessages[language].entry}</button>} language={language} connected={status === 'connected'} busy={busy||sendBusy||messageRecoveryUnavailable} tasks={tasks} sessions={sessions} connections={connections} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} onBusy={changeSendBusy} refresh={()=>refresh(true)} summary={quickSummary} summaryProject={quickSummaryProject} onSummary={(text,sourceProject)=>{setQuickSummary(text);if(sourceProject!==undefined)setQuickSummaryProject(sourceProject);}} onConvert={(summary,sourceProject)=>{ const targetProject=sourceProject === undefined ? projectId : sourceProject === 'local' ? '' : sourceProject; setConversionProject(targetProject); setConversionSource(sourceProject); setConversionSummary(summary); setDialog('conversion'); }} />}
     </div></div>
-    {showingCanvas && status === 'connected' && (!selected || tab === 'conversation' && (canCompose || !!goal && needsRecovery)) && <div className="composer-wrap">
-      <form className="composer" data-testid="goal-composer" onSubmit={selected ? sendTaskMessage : createTask}>
+    {showTaskComposer && <div className="composer-wrap">
+      <form className="composer" data-testid="task-message-form" onSubmit={sendTaskMessage}>
         <div className="composer-entry">
-        <span className="workspace-composer-mark"><Icon name={selected ? 'chat' : 'plus'} /></span>
-        <label className="sr-only" htmlFor="goal">{selected ? c.message : t.goal}</label>
-        <textarea ref={composer} data-testid="goal-input" id="goal" disabled={busy || sendBusy || (!!selected && !canCompose)} value={goal} maxLength={selected ? 16384 : 8192}
-          onChange={event => { setGoal(event.target.value); createKey.current = null; }}
-          onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
-          placeholder={selected ? c.messagePlaceholder : zh ? '输入任务目标…' : 'Enter a task goal…'} required rows={2} />
+          <span className="workspace-composer-mark"><Icon name="chat" /></span>
+          <label className="sr-only" htmlFor="task-message">{c.message}</label>
+          <textarea data-testid="task-message-input" id="task-message" disabled={busy || sendBusy || !canCompose} value={goal} maxLength={16384}
+            onChange={event => setGoal(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+            placeholder={c.messagePlaceholder} required rows={2} />
         </div>
         <div className="composer-controls">
-          {!selected && <label className="composer-project"><Icon name="folder" /><span className="sr-only">{t.project}</span>
-            <select disabled={busy} value={projectId} onChange={event => { setProjectId(event.target.value); createKey.current = null; }}>
-              <option value="">{zh ? '未分配项目' : 'No project assigned'}</option>
-              {projects.map(project => <option key={project.id} value={project.id} disabled={project.archived}>{project.name}{project.archived ? ` (${t.archived})` : ''}</option>)}
-            </select>
-          </label>}
-          {selected && <span className="sr-only">{selectedConnection?.name}</span>}
-          <button type="submit" className="send-button primary" aria-label={composerAction} title={`${composerAction} (Enter)`}
-            disabled={busy || sendBusy || !goal.trim() || (!!selected && !canCompose) || (!selected && !!projectById.get(projectId)?.archived)}>{composerAction}<Icon name="send" /></button>
+          <span className="sr-only">{selectedConnection?.name}</span>
+          <button type="submit" className="send-button primary" aria-label={c.send} title={c.send + ' (Enter)'}
+            disabled={busy || sendBusy || !goal.trim() || !canCompose}>{c.send}<Icon name="send" /></button>
         </div>
       </form>
     </div>}
     </main>
-    {dialog && <ContextDialog title={dialogTitle} closeLabel={c.close} onClose={closeDialog} wide={dialog === 'execution'}>
+    {dialog && <ContextDialog key={dialog === 'execution' && taskIntent?.guided ? 'guided-execution' : 'dialog'} title={dialogTitle} closeLabel={c.close} onClose={closeDialog} wide={dialog === 'execution'}>
+      {dialog === 'create' && creation && <form className="task-creation-form" data-testid="task-creation-form" onSubmit={event => {
+        event.preventDefault();
+        const submitter = (event.nativeEvent as SubmitEvent).submitter;
+        const configure = submitter instanceof HTMLButtonElement && submitter.value === 'configure';
+        if (canSaveCreation) void createTask('guide', creation.goal, creation.projectId, configure);
+      }}>
+        <div className="task-creation-step">
+          <p>{c.creation.stepOne}</p><h3>{c.creation.goalStep}</h3>
+        </div>
+        {creationError && <p className="error" role="alert">{creationError}</p>}
+        {status !== 'connected' && <p role="status">{connectionLabel} {status === 'disconnected' &&
+          <button type="button" onClick={() => void refresh()}>{t.reconnect}</button>}</p>}
+        <label htmlFor="task-creation-goal">{t.goal}</label>
+        <textarea id="task-creation-goal" data-dialog-autofocus value={creation.goal} rows={4} maxLength={8192} required disabled={busy}
+          placeholder={c.creation.goalPlaceholder} onChange={event => setCreation({ ...creation, goal: event.target.value })} />
+        <label htmlFor="task-creation-project">{t.project}</label>
+        <select id="task-creation-project" value={creation.projectId} disabled={busy}
+          onChange={event => setCreation({ ...creation, projectId: event.target.value })}>
+          <option value="">{c.creation.unassigned}</option>
+          {projects.map(project => <option key={project.id} value={project.id} disabled={project.archived}>{project.name}{project.archived ? ' (' + t.archived + ')' : ''}</option>)}
+        </select>
+        {!creation.projectId && <p className="hint">{c.creation.projectHelp}</p>}
+        <div className="task-creation-actions">
+          <button type="submit" data-testid="save-task-draft" className={creation.projectId ? undefined : 'primary'} disabled={!canSaveCreation}>{c.creation.save}</button>
+          {creation.projectId && <button type="submit" value="configure" data-testid="save-configure-task" className="primary" disabled={!canSaveCreation}>{c.creation.continue}<Icon name="arrow" /></button>}
+        </div>
+      </form>}
+      {dialog === 'execution' && taskIntent?.guided && intentTask && <div className="task-creation-step task-creation-execution">
+        <p>{c.creation.stepTwo}</p><h3 tabIndex={-1} data-dialog-autofocus>{c.creation.executionStep}</h3>
+        <p>{intentTask.goal}</p><button type="button" className="text-button" data-testid="finish-task-configuration" onClick={closeDialog}>{c.creation.finishLater}</button>
+      </div>}
       {dialog === 'specification' && <WorkspaceSpecification language={language} />}
       {dialog === 'projects' && <>
         <div className="workspace-project-controls">
-          <div><label htmlFor="workspace-project">{t.projects}</label><select id="workspace-project" data-dialog-autofocus value={projectId} onChange={event => { setProjectId(event.target.value); createKey.current = null; }}>
+          <div><label htmlFor="workspace-project">{t.projects}</label><select id="workspace-project" data-dialog-autofocus value={projectId} onChange={event => { setProjectId(event.target.value); }}>
             <option value="">{c.allProjects}</option>
             {projects.filter(project => !project.archived || project.id === projectId).map(project =>
               <option key={project.id} value={project.id} disabled={project.archived}>{project.name}</option>)}
@@ -769,10 +829,10 @@ export function App() {
             {(['all', 'active', 'attention', 'drafts', 'done'] as const).map(item => <option value={item} key={item}>{c[item]}</option>)}
           </select></div>
         </div>
-        <Projects projects={projects} selectedId={projectId} onSelect={id => { setProjectId(id); createKey.current = null; }} refresh={refresh} connected={status === 'connected'} language={language} />
+        <Projects projects={projects} selectedId={projectId} onSelect={id => { setProjectId(id); }} refresh={refresh} connected={status === 'connected'} language={language} />
       </>}
-      {dialog === 'standalone' && <StandaloneConversations language={language} connected={status==='connected'} onBusy={setBusy} onConvert={(summary,sourceProject)=>{setConversionProject(sourceProject==='local'?'':sourceProject);setConversionSource(sourceProject);setConversionSummary(summary);createKey.current=null;setDialog('conversion');}} />}
-      {dialog === 'execution' && (taskIntent?.action==='workspace'&&!intentTask?<p>{taskActionsMessages[language].missing}</p>:<ManagedSessions fixedTaskContext={taskIntent?.action === 'workspace' && !!intentTask?.project_id && intentTask.project_id !== 'local'} sharedSendBusy={sendBusy||messageRecoveryUnavailable} onSendBusyChange={changeSendBusy} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} key={taskIntent?.action==='workspace'?taskIntent.taskId:'execution'} initialTaskId={taskIntent?.action==='workspace'?intentTask?.id:selected?.id} language={language} connected={status === 'connected'} projects={projects} tasks={taskIntent?.action==='workspace'&&intentTask?[intentTask]:tasks} projectId={taskIntent?.action==='workspace'?intentTask?.project_id??'':selected?.project_id ?? projectId} onProjectChange={id => { setProjectId(id); createKey.current = null; }} refreshTasks={refresh} />)}
+      {dialog === 'standalone' && <StandaloneConversations language={language} connected={status==='connected'} onBusy={setBusy} onConvert={(summary,sourceProject)=>{setConversionProject(sourceProject==='local'?'':sourceProject);setConversionSource(sourceProject);setConversionSummary(summary);setDialog('conversion');}} />}
+      {dialog === 'execution' && (taskIntent?.action==='workspace'&&!intentTask?<p>{taskActionsMessages[language].missing}</p>:<ManagedSessions fixedTaskContext={taskIntent?.action === 'workspace' && !!intentTask?.project_id && intentTask.project_id !== 'local'} sharedSendBusy={sendBusy||messageRecoveryUnavailable} onSendBusyChange={changeSendBusy} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} key={taskIntent?.action==='workspace'?taskIntent.taskId:'execution'} initialTaskId={taskIntent?.action==='workspace'?intentTask?.id:selected?.id} language={language} connected={status === 'connected'} projects={projects} tasks={taskIntent?.action==='workspace'&&intentTask?[intentTask]:tasks} projectId={taskIntent?.action==='workspace'?intentTask?.project_id??'':selected?.project_id ?? projectId} onProjectChange={id => { setProjectId(id); }} refreshTasks={refresh} />)}
       {dialog === 'search' && <>
         <label className="sr-only" htmlFor="task-search">{c.searchTasks}</label>
         <input id="task-search" value={query} onChange={event => setQuery(event.target.value)} placeholder={c.searchPlaceholder} data-dialog-autofocus onKeyDown={event => {
@@ -782,12 +842,12 @@ export function App() {
           <button onClick={() => openTask(task.id)} title={task.goal}><span>{task.goal}</span><small>{projectName(task.project_id)}</small><span className="task-state">{stateText(observedState(task))}</span></button>
         </li>)}</ul> : <p>{c.noMatches}</p>}
       </>}
-      {dialog === 'conversion' && <>{error && <div className="error" role="alert"><strong>{t.error}</strong><p>{error}</p></div>}<label htmlFor="conversion-summary">{c.summary}</label><textarea id="conversion-summary" data-dialog-autofocus rows={5} value={conversionSummary} maxLength={8192} onChange={event => { setConversionSummary(event.target.value); createKey.current = null; }} /><label>{t.project}<select value={conversionProject ?? ''} onChange={event => { setConversionProject(event.target.value); createKey.current = null; }}>
+      {dialog === 'conversion' && <>{error && <div className="error" role="alert"><strong>{t.error}</strong><p>{error}</p></div>}<label htmlFor="conversion-summary">{c.summary}</label><textarea id="conversion-summary" data-dialog-autofocus rows={5} value={conversionSummary} maxLength={8192} onChange={event => { setConversionSummary(event.target.value); }} /><label>{t.project}<select value={conversionProject ?? ''} onChange={event => { setConversionProject(event.target.value); }}>
         <option value="">{t.localDrafts}</option>{projects.filter(project => !project.archived || project.id === conversionProject).map(project => <option key={project.id} value={project.id} disabled={project.archived}>{project.name}</option>)}
       </select></label>
       {conversionSource !== undefined && (conversionSource === 'local' ? '' : conversionSource) !== conversionProject &&
         <p>{c.convertSource} · {projectName(conversionSource)}. {c.convertCrossProject}</p>}
-      <button className="primary" disabled={busy || status !== 'connected' || !conversionSummary.trim() || !!projectById.get(conversionProject ?? '')?.archived} onClick={() => void createTask(undefined, conversionSummary, conversionProject)}>{c.createDraft}</button></>}
+      <button className="primary" disabled={busy || status !== 'connected' || !conversionSummary.trim() || !!projectById.get(conversionProject ?? '')?.archived} onClick={() => void createTask('conversion', conversionSummary, conversionProject ?? '')}>{c.createDraft}</button></>}
     </ContextDialog>}
   </div>
   <WorkspaceDock panel={panel} labels={{ capabilities: t.capabilities, history: t.history, settings: workspaceCopy.settings }}

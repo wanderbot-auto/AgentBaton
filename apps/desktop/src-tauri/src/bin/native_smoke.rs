@@ -1218,18 +1218,22 @@ const FIRST: &str = r#"
   const projects=result(await invoke('projects_list'));
   require(Array.isArray(projects)&&projects.length===1&&projects[0].name==='Native readonly Goal project'&&!projects[0].archived,'generated registered readonly project fixture is absent');
   const fixtureProject=projects[0];
+  const firstCard=()=>document.querySelector('.task-grid > :first-child');
+  while(!firstCard()){require(Date.now()<deadline,'real task grid did not load');await new Promise(r=>setTimeout(r,25));}
+  require(firstCard().dataset.testid==='new-task-card'&&!document.querySelector('main textarea,[data-testid="task-creation-form"]'),'home must offer a first creation card with no inline composer');
+  firstCard().click();
   let projectSelect;
-  while(!(projectSelect=document.querySelector('.composer-project select'))||![...projectSelect.options].some(option=>option.value===fixtureProject.id)){require(Date.now()<deadline,'real project composer choice did not load');await new Promise(r=>setTimeout(r,25));}
+  while(!(projectSelect=document.querySelector('#task-creation-project'))||![...projectSelect.options].some(option=>option.value===fixtureProject.id)){require(Date.now()<deadline,'real project guide choice did not load');await new Promise(r=>setTimeout(r,25));}
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(projectSelect,fixtureProject.id);
   projectSelect.dispatchEvent(new Event('change',{bubbles:true}));
   const goal='原生 WebView → IPC persistent task';
-  const input=document.querySelector('[data-testid="goal-input"],#goal');
-  const form=document.querySelector('[data-testid="goal-composer"],form.create-task');
-  require(input && form, 'actual product goal composer is absent');
+  const input=document.querySelector('#task-creation-goal');
+  const form=document.querySelector('[data-testid="task-creation-form"]');
+  require(input && form && form.closest('[role="dialog"]'), 'actual product task creation guide is absent');
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,goal);
   input.dispatchEvent(new Event('input',{bubbles:true}));
-  let button=form.querySelector('button[type="submit"]');
-  while(button.disabled){require(Date.now()<deadline,'real goal submit never became enabled');await new Promise(r=>setTimeout(r,25));}
+  let button;
+  while(!(button=form.querySelector('[data-testid="save-configure-task"]'))||button.disabled){require(Date.now()<deadline,'guide submit never became enabled');await new Promise(r=>setTimeout(r,25));}
   button.click();
   let task;
   while(!task){
@@ -1240,6 +1244,13 @@ const FIRST: &str = r#"
   }
   require(task.state === 'draft', 'create falsely marked dispatch');
   require(task.project_id===fixtureProject.id,'actual UI task did not bind the chosen registered fixture project');
+  let configureLater;
+  while(!(configureLater=document.querySelector('[role="dialog"] [data-testid="finish-task-configuration"]'))){require(Date.now()<deadline,'new draft did not open the real execution configuration step');await new Promise(r=>setTimeout(r,25));}
+  const configuration=configureLater.closest('[role="dialog"]');
+  require(configuration.textContent.includes(goal),'configuration is not bound to the created task');
+  while(!configuration.querySelector('#session-workspace:enabled')){require(Date.now()<deadline,'configuration did not load workspace choices');await new Promise(r=>setTimeout(r,25));}
+  require(!configuration.querySelector('[role="alert"]'),'configuration failed to read the created Task');
+  configureLater.click();
   const rendered=()=>[...document.querySelectorAll('[data-task-id]')].some(node=>node.dataset.taskId===task.id)
    || [...document.querySelectorAll('.task-list strong,.inspector h2')].some(node=>node.textContent===goal);
   while(!rendered()){require(Date.now()<deadline,'UI did not render the real created task');await new Promise(r=>setTimeout(r,25));}

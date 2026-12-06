@@ -113,6 +113,7 @@ def main():
                             'data_validations_list': ('data_validations.list', {'task_id': values.get('taskId', '')}, {'taskId'}),
                             'command_validation_policies_list': ('command_validation_policies.list', {'task_id': values.get('taskId', '')}, {'taskId'}),
                             'command_validations_list': ('command_validations.list', {'task_id': values.get('taskId', '')}, {'taskId'}),
+                            'workspaces_resolve': ('workspaces.resolve', values.get('selection') or {}, {'selection'}),
                             'workspaces_list': ('workspaces.list', {'project_id': values.get('projectId', '')}, {'projectId'}),
                             'grants_list': ('grants.list', {'project_id': values.get('projectId', '')}, {'projectId'}),
                             'goal_scopes_list': ('goal_scopes.list', {'task_id': values.get('taskId', '')}, {'taskId'}),
@@ -154,22 +155,49 @@ def main():
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.goto(url)
                 page.get_by_text('本地后台已连接', exact=True).wait_for()
-                assert page.get_by_test_id('task-card').count() == 0
-                passed('empty state contains no demonstration task')
-                page.locator('.composer-project select').select_option(fixture_project['id'])
+                new_card = page.get_by_test_id('new-task-card')
+                expect(new_card).to_be_visible()
+                expect(page.locator('.task-grid > :first-child')).to_have_attribute('data-testid', 'new-task-card')
+                expect(page.get_by_test_id('task-card')).to_have_count(0)
+                expect(page.locator('main textarea')).to_have_count(0)
+                passed('empty workspace keeps first creation card and has no inline composer or sample task')
                 goals = ['梳理工作区权限边界', '整理已记录的测试证据', '检查取消与恢复状态', '准备开发安装包验收清单', '检查项目配置的来源']
                 task_ids = []
-                for goal in goals:
-                    page.get_by_test_id('goal-input').fill(goal)
-                    page.get_by_role('button', name='创建草稿', exact=True).click()
+                for index, goal in enumerate(goals):
+                    new_card.click()
+                    guide = page.get_by_role('dialog', name='新建任务', exact=True)
+                    task_goal = guide.locator('#task-creation-goal')
+                    expect(task_goal).to_be_focused()
+                    expect(guide.get_by_test_id('save-task-draft')).to_be_disabled()
+                    guide.get_by_role('combobox', name='所属项目', exact=True).select_option(fixture_project['id'])
+                    task_goal.fill(goal)
+                    if index == 0:
+                        creation_image = output / 'create-task.png'
+                        page.screenshot(path=str(creation_image))
+                        report['screenshots'].append(str(creation_image))
+                        guide.get_by_test_id('save-configure-task').click()
+                        setup = page.get_by_role('dialog', name='执行与授权', exact=True)
+                        expect(setup.get_by_text('第 2 步，共 2 步', exact=True)).to_be_visible()
+                        expect(setup.get_by_text(goal, exact=True)).to_be_visible()
+                        expect(setup.locator('#session-workspace')).to_be_enabled()
+                        expect(setup.get_by_role('alert')).to_have_count(0)
+                        assert any(item['method'] == 'workspaces.resolve' and item['error'] is None for item in report['requests'])
+                        expect(setup.get_by_role('button', name='创建有界执行授权', exact=True, include_hidden=True)).to_be_disabled()
+                        execution_image = output / 'configure-task.png'
+                        page.screenshot(path=str(execution_image))
+                        report['screenshots'].append(str(execution_image))
+                        setup.get_by_test_id('finish-task-configuration').click()
+                    else:
+                        guide.get_by_test_id('save-task-draft').click()
                     thread_view = page.get_by_test_id('task-thread')
                     thread_view.wait_for()
                     task_ids.append(thread_view.get_attribute('data-task-id'))
                     assert page.get_by_role('heading', name=goal, exact=True).is_visible()
                     task = ipc('tasks.get', {'task_id': task_ids[-1]})['result']
-                    assert task['state'] == 'draft'
+                    assert task['state'] == 'draft' and task['project_id'] == fixture_project['id']
                     assert thread_view.get_by_role('button', name='配置执行', exact=True).is_visible()
-                    assert page.get_by_test_id('goal-input').count() == 0
+                    assert page.get_by_test_id('task-creation-form').count() == 0
+                    assert page.get_by_test_id('task-message-form').count() == 0
                     page.get_by_role('button', name='返回任务', exact=True).click()
                 assert len(set(task_ids)) == 5
                 passed('five actual UI drafts persisted through Unix IPC', task_ids=task_ids)
@@ -182,6 +210,7 @@ def main():
                 dialog = page.get_by_role('dialog', name='从此摘要创建任务')
                 assert dialog.is_visible()
                 page.get_by_label('选定摘要', exact=True).fill('仅将此审核摘要保存为任务')
+                dialog.locator('select').select_option(fixture_project['id'])
                 dialog.get_by_role('button', name='创建任务草稿', exact=True).click()
                 page.get_by_test_id('task-thread').wait_for()
                 assert page.get_by_role('heading', name='仅将此审核摘要保存为任务').is_visible()
@@ -193,18 +222,19 @@ def main():
                     projects.get_by_label('任务状态筛选', exact=True).select_option(state)
                     projects.get_by_role('button', name='关闭', exact=True).click()
                     expect(page.get_by_test_id('task-card')).to_have_count(count)
+                    expect(page.locator('.task-grid > :first-child')).to_have_attribute('data-testid', 'new-task-card')
                 passed('truthful recorded-state filtering')
-                page.get_by_test_id('goal-input').fill('任' * 6000)
-                page.get_by_role('button', name='创建草稿', exact=True).click()
-                page.get_by_role('alert').wait_for()
+                new_card.click()
+                guide = page.get_by_role('dialog', name='新建任务', exact=True)
+                guide.locator('#task-creation-goal').fill('任' * 6000)
+                guide.get_by_test_id('save-task-draft').click()
+                expect(guide.get_by_role('alert')).to_be_visible()
                 assert any(item['error'] == 'INVALID_REQUEST' for item in report['requests'])
                 assert len(ipc('system.snapshot', {})['result']['tasks']) == 6
-                page.get_by_test_id('goal-input').fill('')
-                page.get_by_role('navigation', name='工作区工具').get_by_role('button', name='历史', exact=True).click()
-                history = page.get_by_role('dialog', name='历史', exact=True)
-                expect(history.get_by_role('button', name='刷新', exact=True)).to_be_enabled()
-                history.get_by_role('button', name='关闭', exact=True).click()
-                expect(page.get_by_role('alert')).to_have_count(0)
+                guide.locator('#task-creation-goal').fill('')
+                guide.get_by_role('button', name='关闭', exact=True).click()
+                expect(new_card).to_be_focused()
+                expect(page.locator('main textarea')).to_have_count(0)
                 passed('real core rejects oversized UTF-8 goal without inserting a task')
                 for width, height in [(1488, 981), (1440, 900), (1024, 768), (390, 844)]:
                     page.set_viewport_size({'width': width, 'height': height})
@@ -228,6 +258,8 @@ def main():
                     }""")
                     assert layout['columns'] == (2 if width == 390 else 6), layout
                     assert not layout['overflow'] and not layout['hasSidebar'], layout
+                    expect(page.locator('.task-grid > :first-child')).to_have_attribute('data-testid', 'new-task-card')
+                    expect(page.locator('main .composer-wrap')).to_have_count(0)
                     assert layout['headerTop'] == 0 and layout['dockBottom'] == layout['height'], layout
                     assert layout['palette'] == 'dark', layout
                     assert set(layout['fonts']) <= {'12px', '14px', '16px', '20px', '24px', '28px'}, layout
@@ -254,9 +286,9 @@ def main():
                     report['screenshots'].append(str(screenshot))
                     passed(f'home layout {width}x{height}', **layout)
                     page.get_by_test_id('task-card').last.scroll_into_view_if_needed()
-                    bounds = page.evaluate("""()=>({last:document.querySelector('.task-card:last-child').getBoundingClientRect().bottom,composer:document.querySelector('.composer-wrap').getBoundingClientRect().top})""")
-                    assert bounds['last'] <= bounds['composer'], bounds
-                    passed(f'last card remains accessible above composer {width}x{height}')
+                    bounds = page.evaluate("""()=>({last:document.querySelector('.task-card:last-child').getBoundingClientRect().bottom,dock:document.querySelector('.workspace-dock').getBoundingClientRect().top})""")
+                    assert bounds['last'] <= bounds['dock'], bounds
+                    passed(f'last card remains accessible above the dock {width}x{height}')
                     page.get_by_test_id('task-card').first.click()
                     page.get_by_test_id('task-thread').wait_for()
                     assert page.get_by_test_id('task-card').count() == 0

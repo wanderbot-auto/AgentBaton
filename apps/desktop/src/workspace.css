@@ -226,6 +226,32 @@
   text-wrap: balance;
   -webkit-line-clamp: 3;
 }
+:root:has(.workspace-shell) .workspace-shell .new-task-card {
+  --tile-accent: var(--accent);
+  grid-template-rows: auto auto;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  border-style: dashed;
+  border-color: var(--active-line);
+  background: var(--soft);
+  text-align: center;
+}
+:root:has(.workspace-shell) .workspace-shell .new-task-card:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--soft));
+}
+.new-task-mark {
+  display: grid;
+  place-items: center;
+  width: clamp(40px, 8dvh, 52px);
+  aspect-ratio: 1;
+  border: 1px solid var(--active-line);
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+:root:has(.workspace-shell) .new-task-mark .icon { width: 22px; height: 22px; }
 .workspace-shell .task-card > .task-state { align-self: end; }
 :root:has(.workspace-shell) .task-state { font-size: 12px; line-height: 18px; }
 :root:has(.workspace-shell) :is(.state-running) { color: var(--accent-ink); }
@@ -345,16 +371,6 @@
   margin: 0 12px;
   padding: 7px 0;
   border-top: 1px solid #d5e2ee18;
-}
-.workspace-shell .composer-project { position: relative; flex: 1; max-width: 256px; }
-.workspace-shell .composer-project > .icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
-:root:has(.workspace-shell) .workspace-shell .composer-project select {
-  width: 100%;
-  height: var(--control-height);
-  padding-inline-start: 32px;
-  color: var(--body);
-  border: 1px solid #8ca0ae32;
-  background-color: #d6edff08;
 }
 :root:has(.workspace-shell) .workspace-shell .send-button { min-width: 104px; width: auto; height: auto; gap: 8px; white-space: nowrap; }
 :root:has(.workspace-shell) .workspace-shell .send-button:disabled {
@@ -616,6 +632,18 @@
 :root:has(.workspace-shell) .search-results button:hover { background: var(--raised); border-color: var(--line); }
 :root:has(.workspace-shell) .search-results button > :is(span, small) { color: var(--muted); }
 :root:has(.workspace-shell) .search-results button > span:first-child { color: var(--ink); white-space: normal; }
+.task-creation-form { display: grid; gap: 8px; }
+.task-creation-form label:not(:first-child) { margin-top: 8px; }
+.task-creation-form textarea { width: 100%; min-height: 96px; resize: vertical; }
+.task-creation-form select { width: 100%; min-width: 0; }
+.task-creation-step { display: grid; justify-items: start; gap: 4px; margin-bottom: 16px; }
+.task-creation-step :is(p, h3) { margin: 0; }
+.task-creation-step p:first-child { color: var(--accent-ink); font-size: 12px; }
+.task-creation-execution { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+.task-creation-execution > button { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+.task-creation-execution > p:last-of-type { grid-column: 1 / -1; }
+.task-creation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.task-creation-actions .icon { margin-inline-start: 6px; }
 .workspace-project-controls { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; margin-bottom: 24px; }
 .workspace-project-controls > div { display: grid; gap: 4px; min-width: 0; }
 .workspace-specification { display: grid; gap: 24px; }

@@ -99,7 +99,7 @@ export function WorkspaceSpecification({ language }: { language: Language }) {
     [zh ? '工作区、顶栏、底栏与抽屉' : 'Workspace, bars and sheets', '1280 px'],
     [zh ? '任务卡片' : 'Task cards', zh ? '每行 2–6 张' : '2–6 per row'],
     [zh ? '任务详情与快捷对话' : 'Task details and quick conversation', '1120 px'],
-    [zh ? '新任务输入面板' : 'New task composer', '864 px'],
+    [zh ? '任务对话输入面板' : 'Task message composer', '864 px'],
     [zh ? '标准弹窗 / 执行与授权弹窗' : 'Standard / execution and authorization dialogs', '640 / 800 px'],
     [zh ? '窗口内容边距' : 'Window content insets', '16–40 px'],
     [zh ? '控件 / 卡片 / 抽屉与弹窗圆角' : 'Control / card / sheet and dialog radii', '3 / 4 / 6 px'],
