@@ -1,0 +1,247 @@
+{
+  "product_base": "3cbc18168125e5966f113550ac0d917bf1bf7acc",
+  "platform": "macOS-26.6.1-arm64-arm-64bit-Mach-O",
+  "harness_sha256": "dbab4dce530c236d9013650852c40f7b85896c86080a801d4e23220be5459ca2",
+  "peer_sha256": "f058d90d3539359501ee31f91fcb504872476de847b5e500bd51bbeb564b2bd3",
+  "binary_sha256": {
+    "baton": "5c1fd055578e97c0375b5436903d1e138c2481ee1d8cc7c0f2fbfbbb36bdae58",
+    "batond": "0a0ddf8b003e99c394c8b797565fda8719789a9b0678e8c4fb82eff05b65f0b5",
+    "agentbaton-native-smoke": "ea94977d99956901d0f3bcb84bf428994dd2fe0f83cd32bd3924a08a6eade49c",
+    "agentbaton-native-owner-dialog-smoke": "979e2a26772ff784df8cc1d5c991f943798949b8b3d7c017daa81673fd7b462d"
+  },
+  "frontend_sha256": {
+    "assets/index-CNidT-z3.js": "932dc4ca8bf976bb73dd6d7fb61925955083d0d577824eab1171388f0ca66489",
+    "assets/index-DFrIduQX.css": "c17523bb21bbc344ec36a65335932ed29b7538c28a72943a37e968d9c543076e",
+    "index.html": "9702c8ba2dc67689fcd27296aa33f266dd23402b40c1ce7789bbe66b06edd82c"
+  },
+  "browser": "149.0.7827.55",
+  "sqlite": {
+    "schema": 19,
+    "integrity": "ok",
+    "tasks": {
+      "CODE-01": {
+        "id": "e00d9ff6-21f4-49ff-9b07-531b7360e437",
+        "project_id": "188db6b4-12e3-415a-9997-9a2cd8c62255",
+        "state": "cancelled",
+        "created_at_sequence": 4
+      },
+      "CODE-02": {
+        "id": "1717cd63-694c-4717-a149-543daf0d0d43",
+        "project_id": "188db6b4-12e3-415a-9997-9a2cd8c62255",
+        "state": "draft",
+        "created_at_sequence": 5
+      },
+      "DATA-01": {
+        "id": "dec9d96d-788e-409d-9a2d-f24fc7ccd70c",
+        "project_id": "72ad4897-8cfc-4929-ba7a-9e3c4c130829",
+        "state": "cancelled",
+        "created_at_sequence": 6
+      },
+      "DATA-02": {
+        "id": "6ff908ba-5f7e-4c3c-8cb6-150a9b714e53",
+        "project_id": "72ad4897-8cfc-4929-ba7a-9e3c4c130829",
+        "state": "draft",
+        "created_at_sequence": 7
+      },
+      "REC-01": {
+        "id": "16ce9462-d59e-4876-9d6e-c9de63977cf4",
+        "project_id": "b7d0a1c2-12fc-42e3-a983-70831369a885",
+        "state": "cancelled",
+        "created_at_sequence": 8
+      },
+      "REC-02": {
+        "id": "c1a03896-47f5-4d0e-a9e3-d320b1a61424",
+        "project_id": "b7d0a1c2-12fc-42e3-a983-70831369a885",
+        "state": "draft",
+        "created_at_sequence": 9
+      }
+    },
+    "session_turns_verified": 3
+  },
+  "task_message_recovered_after_restart": "424c97c0-0509-4641-a840-e1b50fd8afc2",
+  "creation_recovery_after_restart": {
+    "confirmed": "3245a028-3116-4f1d-8390-06d3482d8e8e",
+    "abandoned": "a8cfe17c-0960-473d-9ef4-08dbe4e50f6f",
+    "sequence": 86
+  },
+  "direct_mcp_calls": {
+    "read_note": {
+      "transport": "local stdio",
+      "caller": "explicit test driver",
+      "tool": "read_note",
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "验收清单包含源码、回归检查和产物摘要。"
+          }
+        ],
+        "isError": false
+      },
+      "outside_allowlist": "refused"
+    },
+    "summarize_ledger": {
+      "transport": "local stdio",
+      "caller": "explicit test driver",
+      "tool": "summarize_ledger",
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "月度退款样本：2 条，总金额 35.00 元。"
+          }
+        ],
+        "isError": false
+      },
+      "outside_allowlist": "refused"
+    }
+  },
+  "checks": {
+    "cdp_main": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/acceptance.json",
+      "sha256": "efd2f2b4982720b178e5854c585dd6ad1dd23d97eb31e5b380241e4df0bfd9ed"
+    },
+    "sqlite_backup": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/baton.sqlite3",
+      "sha256": "50395355e34f9c87e3ba2008d8d004d15932f1cad7b03a0fc331d66f76df36eb"
+    },
+    "native_webview": {
+      "local_path": "artifacts/acceptance-multi-scenario/native-webview/native-smoke.json",
+      "sha256": "dadc2fd2ff42bd2e23e87bd9f8b9a45fc69b0b7d9b3c9f12636c5846dde91d24"
+    },
+    "native_grant_blocked": {
+      "local_path": "artifacts/acceptance-multi-scenario/native-owner-grant-awake/owner-dialog.json",
+      "sha256": "b0abde6208ced87b96db1ae4d4cb156613ea74106b2085907b2b5c203ef39fc4"
+    },
+    "native_integration_blocked": {
+      "local_path": "artifacts/acceptance-multi-scenario/native-owner-integration-awake/cancel/owner-dialog.json",
+      "sha256": "7a881ad0d9ae8e4bb87897186154ff9c4985ababca16d197a8b8dab1d183d989"
+    },
+    "command_browser_5_passed": {
+      "local_path": "artifacts/acceptance-multi-scenario/command-validation/evidence.json",
+      "sha256": "57e86f3e150d6267d4cc18678fe7100e8c1363b1b0509350105924c6c76a6389"
+    },
+    "data_browser_8_passed": {
+      "local_path": "artifacts/acceptance-multi-scenario/data-workspace/report.json",
+      "sha256": "364e0a5d22040d68ca67cf9384a5b486c83d6ae8bcaec160d3dd94a880741d1c"
+    },
+    "data-contract": {
+      "local_path": "artifacts/acceptance-multi-scenario/data-contract.log",
+      "sha256": "316cb943b19b9bb5270145f2e9402f07ffe74da1e59bde33704155f85d1654f8"
+    },
+    "mcp-diagnostics": {
+      "local_path": "artifacts/acceptance-multi-scenario/mcp-diagnostics.log",
+      "sha256": "83b31dbcf25b4a57e9621a19f7359bebffde63db8bfd437b7c7f23b35f140d58"
+    },
+    "managed-creation-recovery": {
+      "local_path": "artifacts/acceptance-multi-scenario/managed-creation-recovery.log",
+      "sha256": "9ccdb7313dd0222be411a58a563df506dc04c6d08440e4f875f27696f915475d"
+    },
+    "managed-skill-launch": {
+      "local_path": "artifacts/acceptance-multi-scenario/managed-skill-launch.log",
+      "sha256": "1b6b24225a58c43480a11a18e5069567f30fe939f3387ee1d727d068520b64b9"
+    },
+    "managed-mcp-launch": {
+      "local_path": "artifacts/acceptance-multi-scenario/managed-mcp-launch.log",
+      "sha256": "ea18ca706f28ecca2d0f63daf4ce5d1d1b2161e49543d89b004195e38d1a348c"
+    }
+  },
+  "failed_attempts": {
+    "build": {
+      "local_path": "artifacts/acceptance-multi-scenario/build.log",
+      "sha256": "634603d01a775ee35257a3c987ec20d404c02ceb0262b867e068312629e660af"
+    },
+    "primary-try1": {
+      "local_path": "artifacts/acceptance-multi-scenario/primary-try1.log",
+      "sha256": "1399a1834c7adf218bc83af5636b16c1fcea8c2c29fbd1cebbbc7557b51452a7"
+    },
+    "final-status": {
+      "local_path": "artifacts/acceptance-multi-scenario/final-status.log",
+      "sha256": "8f79129a7f63aa2b1e46421643b7649f3a17ec16cccff7059a1e085ca82def52"
+    },
+    "verified": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified.log",
+      "sha256": "45ea0f28b9701c4e1381a5054ed38a6accf470f67741052c845af103933511b4"
+    },
+    "verified-final": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-final.log",
+      "sha256": "b22947aa133940b0ef58e7be9b4f8f05e625a5217ccb363f98370534298a86f6"
+    }
+  },
+  "screenshots": {
+    "after-CODE-01.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-CODE-01.png",
+      "sha256": "e72e447b3d0c97fbd145c2d771e3817fcbed1167033c1bc4a7758d31129148ec"
+    },
+    "after-CODE-02.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-CODE-02.png",
+      "sha256": "d6b7d80c4cf00e19d9e8024b95eadf5ee63b02cf73f8140e09db648480f734b4"
+    },
+    "after-DATA-01.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-DATA-01.png",
+      "sha256": "d1b3b08fc5f6c5cdd11411fa6412f044f9bb5238de3615e20d91d16894d3228d"
+    },
+    "after-DATA-02.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-DATA-02.png",
+      "sha256": "dca713d90128cd3ea560483687bdefdf5e27c8cfc949564a3cbe30029e1e449c"
+    },
+    "after-REC-01.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-REC-01.png",
+      "sha256": "5ae8600b8d6dd947807a4c92710c5b43e818499cd0a54ab277195d51565b44a7"
+    },
+    "after-REC-02.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-REC-02.png",
+      "sha256": "ebfe073457bc2d7f3286a60f93c73b8ab34ecde810829d66bd3f1e40f0f66722"
+    },
+    "after-home.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-home.png",
+      "sha256": "9ef0dd11fae55494b87d85eb3d1bd9763c9f4aae047c029cdb32ccac7733d1a7"
+    },
+    "after-managed-mcp.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-managed-mcp.png",
+      "sha256": "d252fd79ce601892a59e9d3952d6460188c2f0d8f4b78ea9d28d4a8a044121fd"
+    },
+    "after-recovery-confirmed.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/after-recovery-confirmed.png",
+      "sha256": "b6a3a9157d4c7732cf55feb1f05d991436f1443c2acb50aa95e3e311e88eeb25"
+    },
+    "before-CODE-01.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/before-CODE-01.png",
+      "sha256": "4574777facafe72b219cb191f09d296e057c6819fd2796fdcebb5e7621be1a08"
+    },
+    "before-CODE-02.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/before-CODE-02.png",
+      "sha256": "3694e17308bc221e06b239583dd53d494e0d52d7b019a22b379219fb052fb3e8"
+    },
+    "before-DATA-01.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/before-DATA-01.png",
+      "sha256": "28b98214cb17cbc728a720208cb3555162c6d6b6db2bd290c1602f634e6be753"
+    },
+    "before-DATA-02.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/before-DATA-02.png",
+      "sha256": "450f47869820aaebdf3bdcbd56815d15a3660e7194c8c8bc94691c6d8b6e88cb"
+    },
+    "before-REC-01.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/before-REC-01.png",
+      "sha256": "96dc4c5f81a55dc77360a3d3af25af14f6b3128a3ab0b2931f5658f634b16874"
+    },
+    "before-REC-02.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/before-REC-02.png",
+      "sha256": "37cf772bd528e40a4bb584ab6866308c16a4c9ffc5fbc3f3e152902a63b4e88f"
+    },
+    "before-home.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/before-home.png",
+      "sha256": "efc20325231c3c3ffbe7ca44c328063b1ac28b4ef5466a8e7678541cfe3acc75"
+    },
+    "before-managed-mcp.png": {
+      "local_path": "artifacts/acceptance-multi-scenario/verified-run/before-managed-mcp.png",
+      "sha256": "21dbf19e1917400cda084a86978fa4e1f0bf8ea9b47cc4987c3648db7ce884f7"
+    }
+  },
+  "blocked": {
+    "native_owner_screenshot": "macOS lockscreen prevents exact attached-window capture",
+    "managed_mcp_positive": "native Codex approval callback rejected with -32601",
+    "real_provider": "not authorized or invoked"
+  },
+  "independent_review": "All three scenario design reviews completed; final read-only harness re-review completed."
+}
