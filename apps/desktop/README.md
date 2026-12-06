@@ -14,9 +14,9 @@ Project management uses the same authenticated daemon: import a user-entered sou
 
 Capabilities now supports explicit registration of a selected custom ACP executable and a bounded version probe. The native Rust host first requests a server-resolved proposal, then requires a native OS dialog to approve its complete JSON-escaped snapshot. Neither approval finalization nor the dialog plugin is exposed to renderer permissions. Canceling the native dialog prevents finalization. The same native barrier applies to bounded project/workspace/connection execution grants; only server proposal IDs and revisions are finalized, and the server rechecks drift. The version digest identifies selected executable bytes, not a trusted account, loaded dependencies, effective native configuration or live Provider compatibility. Other protocol routes remain unsupported rather than silently falling back to ACP.
 
-Open Managed quick chat in Work, select an existing project task and ready isolated workspace, choose a registered connection, and authorize a bounded grant after reviewing the exact recipient and writable root. Create the managed session, then explicitly submit messages. Ready and running sessions are observed while selected; failed observations disable sending, and uncertain writes are not automatically replayed. Cancellation requests, confirmed stop, turn completion and task acceptance are separate. Native filesystem/network/account isolation is not claimed: the selected program can access resources available to the local user. No private credential directories or tokens are copied by this UI. Development tests use fixture transports only and never invoke vendor models.
+Open Quick chat in the task workspace, select an existing project task and ready isolated workspace, choose a registered connection, and authorize a bounded grant after reviewing the exact recipient and writable root. Create the managed session, then explicitly submit messages. Ready and running sessions are observed while selected; failed observations disable sending, and uncertain writes are not automatically replayed. Cancellation requests, confirmed stop, turn completion and task acceptance are separate. Native filesystem/network/account isolation is not claimed: the selected program can access resources available to the local user. No private credential directories or tokens are copied by this UI. Development tests use fixture transports only and never invoke vendor models.
 
-## Opt-in workspace preview
+## Task workspace
 
 On Apple Silicon, open the desktop from the repository root:
 
@@ -24,9 +24,7 @@ On Apple Silicon, open the desktop from the repository root:
 bash scripts/desktop-dev.sh start
 ```
 
-In the desktop, choose **Settings → General → Open workspace preview**. Choose **Configuration → General → Switch to classic workspace** to return. Both entries use the same task records, settings and backend. The preview can also be selected by appending `#workspace-preview` to the local frontend URL. For layout-only checks, use `npm run dev` from this directory. Real data and operations require the Tauri desktop.
-
-The One Half Dark preview uses six task columns at desktop widths and scales down to two in narrow windows. Progress shows 0% for drafts and 100% when the Core records a verified acceptance. Other tasks show an unknown indicator until a numeric value can be established. Open **Projects & workspaces** to filter cards by project or task state.
+The One Half Dark workspace uses six task columns at desktop widths and scales down to two in narrow windows. Progress shows 0% for drafts and 100% when the Core records a verified acceptance. Other tasks show an unknown indicator until a numeric value can be established. Open **Projects & workspaces** to filter cards by project or task state. Select the first **New task** card or press **⌘N** to enter the task goal and choose a project. Save a draft or continue to the task’s workspace and execution authorization. The task dashboard displays task status and recorded progress.
 
 To try the managed Skill workflow, open **Capabilities → Skills → Add Skill**, select an eligible managed Codex connection, and review a local Skill folder supported by the form. The original native confirmation creates a separate named connection. Open **History** and choose the **Capabilities** event filter to inspect the recorded creation. If you open history while an operation is still pending, use its refresh button after the operation finishes.
 

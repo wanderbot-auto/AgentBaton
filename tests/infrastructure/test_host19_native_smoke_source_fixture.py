@@ -7,6 +7,7 @@ import unittest
 from tests.infrastructure.host19_native_smoke_source_fixture import (
     NATIVE_SMOKE_PATH,
     SOURCE_EDITS,
+    restore_creation_guide,
     restore_native_smoke_before_schema19,
 )
 from tests.infrastructure.schema18_source_fixture import restore
@@ -30,6 +31,15 @@ class Host19NativeSmokeSourceFixture(unittest.TestCase):
         historical = restore(parent.decode(), layer["edits"], HISTORICAL_SHA256, AssertionError)
         self.assertEqual(hashlib.sha256(historical.encode()).hexdigest(), HISTORICAL_SHA256)
         self.assertEqual(self.source.read_bytes(), self.raw)
+
+    def test_guided_creation_restores_the_reviewed_workspace_source(self):
+        restored = restore_creation_guide(self.raw)
+        self.assertEqual(hashlib.sha256(restored).hexdigest(),
+                         "67510f9afe40fc664930807d6f2a9577839e087c29f5ca2ef0f840c392103d26")
+        self.assertEqual(restore_native_smoke_before_schema19(NATIVE_SMOKE_PATH, self.raw),
+                         restore_native_smoke_before_schema19(NATIVE_SMOKE_PATH, restored))
+        with self.assertRaises(ValueError):
+            restore_creation_guide(self.raw.replace(b'#task-creation-project', b'#task-creation-invalid', 1))
 
     def test_refuses_bom_crlf_and_the_reviewed_parent_as_input(self):
         parent = restore_native_smoke_before_schema19(NATIVE_SMOKE_PATH, self.raw)

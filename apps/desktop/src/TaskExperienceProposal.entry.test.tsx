@@ -133,7 +133,7 @@ it('removes the candidate when refresh can no longer verify its acceptance refer
   openSource();
   expect(editor().getByText('acceptance:atlas')).toBeVisible();
   tasks = [{ ...accepted, acceptance_ref: null }];
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  fireEvent.focus(window);
   await screen.findByText('Background disconnected');
   await userEvent.click(screen.getByText('Connection evidence'));
   expect(screen.getByText('Invalid accepted Task projection')).toBeVisible();
@@ -152,7 +152,7 @@ it.each([
   fireEvent.change(editor().getByLabelText('Summary'), { target: { value: 'Old draft' } });
   previewCandidate();
   tasks = [{ ...accepted, ...change }];
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  fireEvent.focus(window);
   await screen.findByRole('button', { name: 'Create experience candidate' });
   expect(editor().queryByText('Old draft')).toBeNull();
   await openEditor();

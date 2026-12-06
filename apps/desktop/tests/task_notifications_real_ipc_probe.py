@@ -210,7 +210,8 @@ def run_probe(page, host, bounds, fixture, accepted, server, report, output, wri
             'pixel_synchronized': False, 'dimension': f'{platform} Chromium only'})
     try:
         bounded(lambda: page.set_viewport_size({'width': 1440, 'height': 1100}))
-        bounded(lambda: page.get_by_role('button', name='Refresh', exact=True).click())
+        bounded(lambda: page.get_by_role('navigation', name='Workspace tools').get_by_role('button', name='History', exact=True).click())
+        bounded(lambda: page.get_by_role('dialog', name='History', exact=True).get_by_role('button', name='Close', exact=True).click())
         while True:
             audit = snapshot_audit()
             if all(any(row.get('method') == method and 'result' in row.get('response', {}) for row in audit)
@@ -255,8 +256,9 @@ def run_probe(page, host, bounds, fixture, accepted, server, report, output, wri
         require(selected is not None, 'Real acceptance reference not present in rendered source page')
         screenshot(PNG_NAMES[1], selected.get_by_text(acceptance_event['event_id'], exact=True))
         bounded(lambda: selected.get_by_role('button', name='View loaded original event', exact=True).click())
-        visible(page.get_by_role('heading', name='History', exact=True))
-        original_row = page.locator('[id="journal-event-' + acceptance_event['event_id'] + '"]')
+        history = page.get_by_role('dialog', name='History', exact=True)
+        visible(history.get_by_role('heading', name='History', exact=True))
+        original_row = history.locator('[id="journal-event-' + acceptance_event['event_id'] + '"]')
         expect(original_row).to_have_count(1, timeout=remaining_ms(deadline))
         disclosure = original_row.locator('xpath=ancestor::details[1]')
         expect(disclosure).to_have_attribute('open', '', timeout=remaining_ms(deadline))
@@ -266,6 +268,7 @@ def run_probe(page, host, bounds, fixture, accepted, server, report, output, wri
         screenshot(PNG_NAMES[2], disclosure.locator(':scope > summary'))
         checked(CHECKS[2], inspected_references=inspected, original_event_id=acceptance_event['event_id'],
             original_event_sequence=acceptance_event['sequence'], original_payload_matched=True)
+        bounded(lambda: history.get_by_role('button', name='Close', exact=True).click())
         bounded(trigger.click)
         bounded(lambda: page.get_by_role('dialog').get_by_role('button', name='Open task', exact=True).click())
         thread = page.get_by_test_id('task-thread')

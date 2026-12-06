@@ -45,8 +45,8 @@ beforeEach(() => {
 });
 
 function showHosts() {
-  fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-  const dialog = screen.getByRole('dialog', { name: 'Settings' });
+  fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));
+  const dialog = screen.getByRole('dialog', { name: 'Configuration' });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Hosts' }));
   fireEvent.click(within(dialog).getByText('Add Host', { selector: 'summary' }));
   return dialog;
@@ -93,12 +93,14 @@ it('retains the original in-flight Host request when Settings closes before rese
   const user = userEvent.setup();
   render(<App />);
   expect(native).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: 'Settings' }));
-  const dialog = screen.getByRole('dialog', { name: 'Settings' });
+  await user.click(screen.getByRole('button', { name: 'Configuration' }));
+  const dialog = screen.getByRole('dialog', { name: 'Configuration' });
   const hostCategory = within(dialog).getByRole('button', { name: 'Hosts' });
-  await user.tab({ shift: true });
-  expect(within(dialog).getByLabelText('Language')).toHaveFocus();
-  await user.tab({ shift: true });
+  expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus();
+  for (const name of ['General', 'Background', 'Recovery', 'Hosts']) {
+    await user.tab();
+    expect(within(dialog).getByRole('button', { name })).toHaveFocus();
+  }
   expect(hostCategory).toHaveFocus();
   expect(within(dialog).getByText('Appearance')).toBeVisible();
   await user.keyboard('{Enter}');
@@ -116,7 +118,7 @@ it('retains the original in-flight Host request when Settings closes before rese
   const original = { registration, idempotencyKey: key };
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-  expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+  expect(screen.queryByRole('dialog', { name: 'Configuration' })).toBeNull();
   showHosts();
   await waitFor(() => expect(native.mock.calls.filter(([command]) => command === 'hosts_registration_pending')).toHaveLength(2));
   const reopenedSubmit = screen.getByRole('button', { name: en.register });

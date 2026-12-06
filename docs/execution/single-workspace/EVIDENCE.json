@@ -1,0 +1,77 @@
+{
+  "base": "cfbecdbb791359a321686f7c60c5c37e38a60486",
+  "product_commit": "4429f8fea47d5160499a0e2f4201d57797cf4207",
+  "host": "Apple Silicon macOS 26.6.1 (25G76)",
+  "frontend": {
+    "test_files": 116,
+    "tests_passed": 1616
+  },
+  "real_ipc_browser": {
+    "checks_passed": 39,
+    "screenshots": 24
+  },
+  "cdp_active_development": {
+    "task_count": 6,
+    "viewport_widths": [
+      1440,
+      1024,
+      900,
+      720,
+      600,
+      390
+    ],
+    "socket_access": "read-only through local test adapter"
+  },
+  "local_evidence_sha256": {
+    "actual-vite-cdp.json": "eec2ab82ba77a8733d768b0aafd0eef18d54458a44c063cd2412b8bfd75d1433",
+    "live-dev-1440.png": "167e141510f69d76ab8203d519113a3e775e9837737998a81a04b35ff6b7faef",
+    "live-dev-390.png": "060cc55c4e49a8794f595c69d99833b0c71c09a02a611617fb905a6557db73d3",
+    "quiet-canvas/evidence.json": "4833a740b997cbd9fa262862464c6ffbdcbdaa0f2722729c44da0985607b42a6",
+    "native/native-smoke.json": "9bcebc324eabf3d8e723bbd62f13f82317a623e1a314c9b801b2caf659019803",
+    "native/native-runner.json": "420778039d52fa4b7d743caaa832b6d26957a1b5578e61c7c8345fb65130a2b0",
+    "native/background/manifest.json": "3550c35abcc8a2b521582003c366029632215ccf8f0fbb787ac2db5771684652"
+  },
+  "native": {
+    "tested_commit": "123185fa934be5c8139557763a85f027ca331b97",
+    "architecture": "aarch64",
+    "webview_and_persistence": "passed",
+    "background_configuration_cases": [
+      "normal",
+      "race",
+      "conflict"
+    ],
+    "native_fixture_worker_status": "passed"
+  },
+  "task_creation_guide": {
+    "source": "2d750faf883a1a1c539dc90e165d3f7dca03c8fd",
+    "frontend": {
+      "test_files": 116,
+      "tests_passed": 1616
+    },
+    "real_ipc_browser": {
+      "checks_passed": 39,
+      "screenshots": 26
+    },
+    "cdp": {
+      "desktop_dev_tasks": 6,
+      "widths": [
+        1440,
+        1024,
+        900,
+        720,
+        600,
+        390,
+        360
+      ]
+    },
+    "native": "passed",
+    "local_evidence_sha256": {
+      "live-cdp.json": "cb546da974c0df65bfe1710374ba5a5551f2612f1c1cc23dcb491cd30566b041",
+      "home-1440.png": "5661bc722a9156045c128216a4f3ca28184350c740fb84bffccad96c1efcfe6c",
+      "guide-390.png": "9a7cfb35ae960de16d452e41b2c3135f104e610aa800cc5118158983c505c0c6",
+      "quiet-canvas/evidence.json": "07a9fef16c43fe77041136d212edb0fad26328e8fed927f472fbcd0f5d5a687e",
+      "quiet-canvas/configure-task.png": "1db608ca84842df13d701ae8a3d9e6a99ece9eba5bd364dbe609bf9238ba596a",
+      "native/native-smoke.json": "d89a6b1f334e69cf9208d442bcbebaeb3c75b17b52890cc188fb87dd223b4901"
+    }
+  }
+}
