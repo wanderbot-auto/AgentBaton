@@ -1,0 +1,131 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { api, type JournalEvent, type Task } from './api';
+import { sessionApi } from './session-api';
+import { managedSkillFixture } from './managed-skills-test-fixtures';
+
+vi.mock('./api', async importOriginal => ({
+  ...await importOriginal<typeof import('./api')>(),
+  api: { snapshot: vi.fn(), events: vi.fn(), projectsList: vi.fn() },
+}));
+vi.mock('./session-api', () => ({ sessionApi: { connectionsList: vi.fn(), sessionsList: vi.fn() } }));
+vi.mock('./recovery-center-api', async importOriginal => ({
+  ...await importOriginal<typeof import('./recovery-center-api')>(),
+  recoveryCenterApi: { list: vi.fn(async () => []) },
+}));
+
+const task: Task = {
+  id: 'preview-task', goal: 'Review the working draft', state: 'draft', revision: 1,
+  created_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-29T00:00:00Z',
+};
+const { derived } = managedSkillFixture();
+const skillEvent: JournalEvent = {
+  event_id: 'skill-created', sequence: 1, kind: 'connection.managed_skill_created',
+  aggregate_id: derived.id, revision: 1, occurred_at: task.created_at,
+  payload: { preview_digest: 'fixture-digest' }, source: 'local_owner_confirmation',
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
+  localStorage.setItem('agentbaton.language', 'en');
+  vi.mocked(api.snapshot).mockResolvedValue({ tasks: [task], sequence: 1, api_version: 1, database_schema_version: 19 });
+  vi.mocked(api.events).mockResolvedValue({ events: [], sequence: 1, next_cursor: 1, gap: false });
+  vi.mocked(api.projectsList).mockResolvedValue([]);
+  vi.mocked(sessionApi.connectionsList).mockResolvedValue([derived]);
+  vi.mocked(sessionApi.sessionsList).mockResolvedValue([]);
+});
+
+it('switches tools directly, restores focus and preserves the current task', async () => {
+  const user = userEvent.setup();
+  render(<App workspacePreview />);
+  await user.click(await screen.findByRole('button', { name: /Open task: Review the working draft/ }));
+  const thread = screen.getByTestId('task-thread');
+  const dock = within(screen.getByRole('navigation', { name: 'Workspace tools' }));
+  const capabilities = dock.getByRole('button', { name: 'Capabilities' });
+  await user.click(capabilities);
+  expect(screen.getByRole('dialog', { name: 'Capabilities' })).toBeVisible();
+  expect(thread.closest('.shell')).toHaveAttribute('inert');
+  expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+  const history = dock.getByRole('button', { name: 'History' });
+  await user.click(history);
+  expect(screen.getByRole('dialog', { name: 'History' })).toBeVisible();
+  expect(capabilities).toHaveAttribute('aria-expanded', 'false');
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(history).toHaveFocus();
+  expect(thread).toBeVisible();
+  expect(thread.closest('.shell')).not.toHaveAttribute('inert');
+  await user.click(history);
+  await user.click(history);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.click(capabilities);
+  fireEvent.click(document.querySelector('.workspace-scrim')!);
+  expect(capabilities).toHaveFocus();
+});
+
+it('re-reads journal events on entry and shows the connection and the underlying event', async () => {
+  const user = userEvent.setup();
+  render(<App workspacePreview />);
+  await screen.findByRole('button', { name: /Open task: Review/ });
+  vi.mocked(api.events).mockResolvedValue({ events: [skillEvent], sequence: 1, next_cursor: 1, gap: false });
+  await user.click(screen.getByRole('button', { name: 'History' }));
+  const history = within(screen.getByRole('dialog', { name: 'History' }));
+  const entry = await history.findByText('Managed Skill connection recorded');
+  await user.selectOptions(history.getByLabelText('Event type'), 'capabilities');
+  expect(history.getByText(derived.name)).toBeVisible();
+  await user.click(entry);
+  expect(history.getByText(skillEvent.kind)).toBeVisible();
+  expect(history.getByText(/fixture-digest/)).toBeVisible();
+});
+
+it('exposes the history loading, failed-read and retry states in the panel', async () => {
+  render(<App workspacePreview />);
+  await screen.findByRole('button', { name: /Open task: Review/ });
+  let reject!: (reason: Error) => void;
+  vi.mocked(api.events).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  fireEvent.click(screen.getByRole('button', { name: 'History' }));
+  const history = within(screen.getByRole('dialog', { name: 'History' }));
+  expect(history.getByText('Loading history…')).toBeVisible();
+  expect(history.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+  reject(new Error('events read unavailable'));
+  expect(await history.findByRole('alert')).toHaveTextContent('Could not load the latest history.');
+  vi.mocked(api.events).mockResolvedValue({ events: [skillEvent], sequence: 1, next_cursor: 1, gap: false });
+  fireEvent.click(history.getByRole('button', { name: 'Refresh' }));
+  expect(await history.findByText('Managed Skill connection recorded')).toBeVisible();
+  expect(history.queryByRole('alert')).toBeNull();
+});
+
+it('keeps task shortcuts and stores the real language setting', async () => {
+  const user = userEvent.setup();
+  render(<App workspacePreview />);
+  await screen.findByRole('button', { name: /Open task: Review/ });
+  await user.click(screen.getByRole('button', { name: 'History' }));
+  await user.keyboard('{Control>}k{/Control}');
+  expect(screen.queryByRole('dialog', { name: 'History' })).toBeNull();
+  expect(screen.getByRole('dialog', { name: 'Search tasks' })).toBeVisible();
+  await user.keyboard('{Escape}{Control>}n{/Control}');
+  expect(screen.getByTestId('goal-input')).toHaveFocus();
+  await user.type(screen.getByTestId('goal-input'), 'A draft to keep');
+  await user.click(screen.getByRole('button', { name: 'Configuration' }));
+  await user.selectOptions(screen.getByLabelText('Language'), 'zh');
+  expect(await screen.findByRole('dialog', { name: '配置' })).toBeVisible();
+  expect(localStorage.getItem('agentbaton.language')).toBe('zh');
+  await user.keyboard('{Escape}');
+  expect(screen.getByTestId('goal-input')).toHaveValue('A draft to keep');
+});
+
+
+it('focuses the new-task input when the daemon finishes connecting', async () => {
+  const snapshot = { tasks: [task], sequence: 1, api_version: 1, database_schema_version: 19 };
+  let connected!: () => void;
+  vi.mocked(api.snapshot).mockReturnValueOnce(new Promise(resolve => { connected = () => resolve(snapshot); }));
+  const user = userEvent.setup();
+  render(<App workspacePreview />);
+  await user.keyboard('{Control>}n{/Control}');
+  expect(screen.queryByTestId('goal-input')).toBeNull();
+  await act(async () => connected());
+  expect(await screen.findByTestId('goal-input')).toHaveFocus();
+});
