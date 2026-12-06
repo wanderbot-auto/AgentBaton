@@ -27,7 +27,9 @@ fn fixture() -> Fixture {
 import sys,json,os,tomllib
 if sys.argv[1:]==['--version']:print('Generated Codex protocol peer 1.0');sys.exit(1 if os.path.exists(__file__+'.fail') else 0)
 assert sys.argv[1:]==['app-server','--listen','stdio://']
-config=tomllib.load(open(os.path.join(os.environ['CODEX_HOME'],'config.toml'),'rb'));assert config['sandbox_mode']=='read-only' and config['approval_policy']=='untrusted';assert not config['mcp_servers'];assert 'model' not in config
+config=tomllib.load(open(os.path.join(os.environ['CODEX_HOME'],'config.toml'),'rb'));assert config['sandbox_mode']=='read-only' and config['approval_policy']=='untrusted';assert 'model' not in config
+servers=config['mcp_servers']
+assert not servers or list(servers)==['fixture_mcp'] and servers['fixture_mcp']['enabled_tools']==['lookup']
 skills=os.path.join(os.environ['HOME'],'.agents','skills');entries=[]
 if os.path.isdir(skills):
  for name in os.listdir(skills):
@@ -412,6 +414,15 @@ fn git(path: &Path, args: &[&str]) -> String {
 }
 #[test]
 fn managed_skill_new_task_approved_grant_supervisor_launch_reads_private_copy() {
+    assert_session_materialization(false);
+}
+
+#[test]
+fn combined_mcp_skill_profile_reports_snapshot_without_enabling_skill_mutation() {
+    assert_session_materialization(true);
+}
+
+fn assert_session_materialization(with_mcp: bool) {
     let mut f = fixture();
     let original = encode(&f.base).unwrap();
     let r = request(&f);
@@ -426,6 +437,66 @@ fn managed_skill_new_task_approved_grant_supervisor_launch_reads_private_copy() 
         assert!(at.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(5));
     }
+    let connection = if with_mcp {
+        let ready = f.store.get_connection(&derived.connection.id).unwrap();
+        let mcp = crate::sessions::ManagedMcpRequest {
+            base_connection_id: ready.id.clone(),
+            expected_base_revision: ready.revision,
+            new_name: "Combined Skill and MCP".into(),
+            operation: crate::sessions::ManagedMcpOperation::Replace,
+            server: Some(crate::sessions::ManagedMcpServerSelection {
+                name: "fixture_mcp".into(),
+                executable: ready.executable.to_str().unwrap().into(),
+                enabled_tools: vec!["lookup".into()],
+            }),
+        };
+        let preview = f.store.preview_managed_mcp(&mcp).unwrap();
+        let proposal = f
+            .store
+            .propose_managed_mcp(
+                &crate::sessions::ManagedMcpSelection {
+                    request: mcp,
+                    expected_preview_digest: preview.preview_digest,
+                },
+                "combined-mcp",
+            )
+            .unwrap();
+        let approved: crate::sessions::ManagedMcpConfirmation =
+            serde_json::from_value(f.store.finalize_proposal(&proposal.id, 1).unwrap()).unwrap();
+        supervisor.probe(&f.store, &approved.connection.id).unwrap();
+        let start = Instant::now();
+        while supervisor.has_owned_io() {
+            supervisor.tick(&mut f.store).unwrap();
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ready = f.store.get_connection(&approved.connection.id).unwrap();
+        let denied = f.store.preview_managed_skill(&ManagedSkillRequest {
+            base_connection_id: ready.id.clone(),
+            expected_base_revision: ready.revision,
+            new_name: "Cannot derive from combined".into(),
+            operation: ManagedSkillOperation::Remove,
+            skill_folder: None,
+        });
+        assert_eq!(denied.unwrap_err().code, "INPUT_CHANGED");
+        ready
+    } else {
+        f.store.get_connection(&derived.connection.id).unwrap()
+    };
+    let configured = f.store.get_managed_skill_profile(&connection.id).unwrap();
+    assert_eq!(configured.profile.read_only_reason.is_some(), with_mcp);
+    assert!(configured.runtime_materialization.is_none());
+    let catalog = f.store.list_managed_skill_profiles().unwrap();
+    let listed = catalog
+        .profiles
+        .iter()
+        .find(|p| p.connection_id == connection.id)
+        .unwrap();
+    assert_eq!(
+        listed.managed_skill.as_ref().unwrap().sha256,
+        derived.profile.managed_skill.as_ref().unwrap().sha256
+    );
+    assert_eq!(listed.read_only_reason.is_some(), with_mcp);
     let source = f.root.join("git-source");
     fs::create_dir(&source).unwrap();
     git(&source, &["init", "--initial-branch=main"]);
@@ -453,7 +524,7 @@ fn managed_skill_new_task_approved_grant_supervisor_launch_reads_private_copy() 
         .propose_grant(
             &project.id,
             &workspace.id,
-            &derived.connection.id,
+            &connection.id,
             4,
             1,
             10000,
@@ -518,7 +589,7 @@ fn managed_skill_new_task_approved_grant_supervisor_launch_reads_private_copy() 
         .create_session(
             &task.id,
             &workspace.id,
-            &derived.connection.id,
+            &connection.id,
             &grant.id,
             task.revision,
             "create",
@@ -565,11 +636,102 @@ fn managed_skill_new_task_approved_grant_supervisor_launch_reads_private_copy() 
     let binding = f.store.runtime_binding(&session.id).unwrap().unwrap();
     assert_eq!(
         binding.connection_config_revision,
-        derived.connection.config_revision
+        connection.config_revision
     );
-    assert_eq!(binding.plan_digest, derived.profile.runtime_plan_digest);
+    assert_eq!(binding.plan_digest, configured.profile.runtime_plan_digest);
+    let sequence = f.store.sequence().unwrap();
+    let details = f.store.get_managed_skill_profile(&connection.id).unwrap();
+    assert_eq!(f.store.sequence().unwrap(), sequence);
+    let evidence = details.runtime_materialization.unwrap();
+    assert_eq!(evidence.session_id, session.id);
+    assert_eq!(evidence.attempt_id, session.attempt_id);
+    assert_eq!(evidence.session_created_at, session.created_at);
+    assert_eq!(evidence.snapshot_id, binding.snapshot.id);
+    assert_eq!(evidence.snapshot_digest, binding.snapshot.digest);
+    assert_eq!(
+        evidence.skill_sha256,
+        details.profile.managed_skill.as_ref().unwrap().sha256
+    );
+    assert!(details.profile.runtime_loaded.is_none() && details.profile.runtime_used.is_none());
+
+    // Proven observations remain useful as historical evidence after stop.
     supervisor.shutdown(&mut f.store).unwrap();
     assert!(!supervisor.has_owned_io());
+    let stopped = f.store.get_session(&session.id).unwrap();
+    assert!(f
+        .store
+        .get_managed_skill_profile(&connection.id)
+        .unwrap()
+        .runtime_materialization
+        .is_some());
+
+    // Foreign connection, superseded config/plan, and inconsistent copies
+    // must not be reported as observations of the current managed Skill.
+    assert!(f
+        .store
+        .get_managed_skill_profile(&f.base.id)
+        .unwrap()
+        .runtime_materialization
+        .is_none());
+    if with_mcp {
+        assert!(f
+            .store
+            .get_managed_skill_profile(&derived.connection.id)
+            .unwrap()
+            .runtime_materialization
+            .is_none());
+    }
+    let mut stale = binding.clone();
+    stale.plan_digest = "0".repeat(64);
+    let mut projected = stopped.clone();
+    projected.runtime_snapshot = Some(stale.clone());
+    f.store
+        .conn
+        .execute(
+            "UPDATE sessions SET document=?1 WHERE id=?2",
+            params![encode(&projected).unwrap(), session.id],
+        )
+        .unwrap();
+    assert!(f
+        .store
+        .get_managed_skill_profile(&connection.id)
+        .unwrap()
+        .runtime_materialization
+        .is_none());
+    f.store
+        .conn
+        .execute(
+            "UPDATE session_runtime_snapshots SET document=?1 WHERE session_id=?2",
+            params![encode(&stale).unwrap(), session.id],
+        )
+        .unwrap();
+    assert!(f
+        .store
+        .get_managed_skill_profile(&connection.id)
+        .unwrap()
+        .runtime_materialization
+        .is_none());
+
+    let mut stale = binding;
+    stale.connection_config_revision = "superseded".into();
+    projected.runtime_snapshot = Some(stale.clone());
+    f.store
+        .conn
+        .execute(
+            "UPDATE sessions SET document=?1 WHERE id=?2",
+            params![encode(&projected).unwrap(), session.id],
+        )
+        .unwrap();
+    f.store.conn.execute(
+        "UPDATE session_runtime_snapshots SET document=?1,config_revision=?2 WHERE session_id=?3",
+        params![encode(&stale).unwrap(), stale.connection_config_revision, session.id],
+    ).unwrap();
+    assert!(f
+        .store
+        .get_managed_skill_profile(&connection.id)
+        .unwrap()
+        .runtime_materialization
+        .is_none());
 }
 
 #[test]
