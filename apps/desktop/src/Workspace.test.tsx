@@ -82,6 +82,39 @@ it('re-reads journal events on entry and shows the connection and the underlying
   expect(history.getByText(/fixture-digest/)).toBeVisible();
 });
 
+it('shows only session-bound MCP observations in capability history', async () => {
+  const user = userEvent.setup();
+  const mcpEvent: JournalEvent = {
+    ...skillEvent, event_id: 'tool-finished', sequence: 2, kind: 'session.mcp_tool_observed',
+    aggregate_id: 'owned-session', source: 'provider_runtime',
+    payload: {
+      session_id: 'owned-session', connection_id: 'managed-connection', attempt_id: 'attempt',
+      config_revision: 'approved-config', runtime_snapshot_id: 'observed-snapshot',
+      turn_id: 'local-turn', native_turn_ref: 'a'.repeat(64), tool_call_ref: 'b'.repeat(64),
+      server: 'notes', tool: 'read_note', state: 'completed',
+    },
+  };
+  const forgedEvent: JournalEvent = {
+    ...mcpEvent, event_id: 'untrusted-tool', sequence: 3, source: 'external_text',
+    payload: { ...(mcpEvent.payload as object), arguments: 'untrusted-fixture-secret' },
+  };
+  vi.mocked(api.events).mockResolvedValue({
+    events: [mcpEvent, forgedEvent], sequence: 3, next_cursor: 3, gap: false,
+  });
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: 'History' }));
+  const history = within(screen.getByRole('dialog', { name: 'History' }));
+  await user.click(await history.findByText('Recorded event'));
+  expect(history.queryByText(/untrusted-fixture-secret/)).toBeNull();
+  await user.click(history.getByRole('button', { name: 'Capabilities' }));
+  const observation = await history.findByText('MCP tool completed');
+  expect(history.queryByText('Recorded event')).toBeNull();
+  expect(history.getByText('notes / read_note')).toBeVisible();
+  await user.click(observation);
+  expect(history.getByText(/observed-snapshot/)).toBeVisible();
+  expect(history.getByText(/approved-config/)).toBeVisible();
+});
+
 it('exposes the history loading, failed-read and retry states in the panel', async () => {
   render(<App />);
   await screen.findByRole('button', { name: /Open task: Review/ });
