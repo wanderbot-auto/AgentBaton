@@ -99,6 +99,46 @@ it('exposes the history loading, failed-read and retry states in the panel', asy
   expect(history.queryByRole('alert')).toBeNull();
 });
 
+it('switches the document palette with keyboard and persists it across workspace mounts', async () => {
+  const user = userEvent.setup();
+  const app = render(<App />);
+  await user.click(await screen.findByRole('button', { name: 'Configuration' }));
+  const appearance = within(screen.getByRole('radiogroup', { name: 'Appearance' }));
+  const names = ['One Half Dark', '0x96f', 'Gruvbox Dark', 'Catppuccin Latte'];
+  expect(appearance.getAllByRole('radio')).toHaveLength(names.length);
+  expect(appearance.getByRole('radio', { name: names[0] })).toBeChecked();
+  expect(document.documentElement).toHaveAttribute('data-workspace-theme', 'one-half-dark');
+
+  for (const [id, name] of [
+    ['0x96f', names[1]], ['gruvbox-dark', names[2]], ['catppuccin-latte', names[3]],
+  ]) {
+    const radio = appearance.getByRole('radio', { name });
+    radio.focus();
+    await user.keyboard(' ');
+    expect(radio).toBeChecked();
+    expect(document.documentElement).toHaveAttribute('data-workspace-theme', id);
+    expect(localStorage.getItem('agentbaton.theme')).toBe(id);
+  }
+
+  await user.click(screen.getByRole('button', { name: 'View specifications' }));
+  const specifications = screen.getByRole('dialog', { name: 'Interface specifications' });
+  expect(document.documentElement.contains(specifications)).toBe(true);
+  expect(document.documentElement).toHaveAttribute('data-workspace-theme', 'catppuccin-latte');
+  app.unmount();
+
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: 'Configuration' }));
+  expect(screen.getByRole('radio', { name: 'Catppuccin Latte' })).toBeChecked();
+});
+
+it('falls back to One Half Dark for an unrecognized stored theme', async () => {
+  localStorage.setItem('agentbaton.theme', 'unsupported-theme');
+  render(<App />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Configuration' }));
+  expect(screen.getByRole('radio', { name: 'One Half Dark' })).toBeChecked();
+  expect(document.documentElement).toHaveAttribute('data-workspace-theme', 'one-half-dark');
+});
+
 it('keeps task shortcuts and stores the real language setting', async () => {
   const user = userEvent.setup();
   render(<App />);

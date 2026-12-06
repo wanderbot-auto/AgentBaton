@@ -36,7 +36,8 @@ import { goalGraphApi } from './goal-graph-api';
 import { graphDetailsShape, graphSummaryMeetsFloor, graphSummaryShape } from './goal-graph-guards';
 import { goalExecutionApi, goalRunShape } from './goal-execution-api';
 import { goalApi } from './goal-api';
-import { WorkspaceDock, WorkspaceMeter, WorkspaceSpecification, type WorkspacePanel } from './Workspace';
+import { WorkspaceAppearance, WorkspaceDock, WorkspaceMeter, WorkspaceSpecification, type WorkspacePanel } from './Workspace';
+import { initialWorkspaceTheme, storeWorkspaceTheme, type WorkspaceTheme } from './workspace-themes';
 
 type View = 'work' | 'quick';
 type Filter = 'all' | 'active' | 'attention' | 'drafts' | 'done';
@@ -71,6 +72,14 @@ function recordedSessionState(session: ManagedSession, language: Language) {
 
 export function App() {
   const [language, setLanguage] = useState<Language>(initialLanguage);
+  const [theme, setTheme] = useState(initialWorkspaceTheme);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.workspaceTheme = theme;
+  }, [theme]);
+  function selectTheme(theme: WorkspaceTheme) {
+    setTheme(theme);
+    storeWorkspaceTheme(theme);
+  }
   const t = messages[language], c = canvasMessages[language];
   const [view, setView] = useState<View>('work');
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -588,7 +597,10 @@ export function App() {
     <h3 className="workspace-settings-heading">{c.sections[settingsSection]}</h3>
     {settingsSection === 'general' && <dl className="workspace-settings">
       <div><dt><label htmlFor="ui-language">{t.language}</label><small>{zh ? '选择界面语言' : 'Choose the interface language'}</small></dt><dd>{languageSelect}</dd></div>
-      <div><dt>{c.appearance}</dt><dd>One Half Dark</dd></div>
+      <div className="workspace-appearance">
+        <dt id="workspace-appearance-label">{c.appearance}</dt>
+        <dd><WorkspaceAppearance theme={theme} onChange={selectTheme} previewTitle={c.themePreview} previewState={t.running} /></dd>
+      </div>
       <div><dt>{c.sections.background}<small>{zh ? '当前连接状态' : 'Current connection status'}</small></dt><dd>{connectionStatus}</dd></div>
       <div><dt>{specificationTitle}<small>{zh ? '查看内容宽度、字号与组件尺寸' : 'Review layout, typography, and control sizes'}</small></dt><dd><button type="button" onClick={() => setDialog('specification')}>{zh ? '查看规格' : 'View specifications'}</button></dd></div>
     </dl>}

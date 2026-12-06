@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Icon, type IconName } from './Icons';
 import type { Language } from './i18n';
+import { workspaceThemes, type WorkspaceTheme } from './workspace-themes';
 
 export type WorkspacePanel = 'capabilities' | 'history' | 'settings';
 
@@ -91,6 +92,33 @@ export function WorkspaceMeter({ value, position }: { value: number | null; posi
     style={{ '--task-value': `${value ?? 0}%`, '--ring-delay': `${position % 6 * 28}ms` } as CSSProperties}
     data-unknown={value === null || undefined}
   >{value === null ? '—' : `${value}%`}</span></span>;
+}
+
+export function WorkspaceAppearance({ theme, onChange, previewTitle, previewState }: {
+  theme: WorkspaceTheme;
+  onChange: (theme: WorkspaceTheme) => void;
+  previewTitle: string;
+  previewState: string;
+}) {
+  return <div className="workspace-theme-options" role="radiogroup" aria-labelledby="workspace-appearance-label">
+    {workspaceThemes.map(({ id, name }) => <label className="workspace-theme-option" key={id}>
+      <span className="workspace-theme-preview" data-workspace-theme={id} aria-hidden="true">
+        <span className="workspace-theme-preview-bar"><Icon name="task" /></span>
+        <span className="workspace-theme-preview-task">
+          <WorkspaceMeter value={60} position={0} />
+          <span className="workspace-theme-preview-info">
+            <strong>{previewTitle}</strong>
+            <span className="task-state state-running"><span className="status-dot" />{previewState}</span>
+          </span>
+        </span>
+      </span>
+      <span className="workspace-theme-choice">
+        <input type="radio" name="workspace-theme" value={id} checked={theme === id}
+          onChange={() => onChange(id)} />
+        <span>{name}</span>
+      </span>
+    </label>)}
+  </div>;
 }
 
 export function WorkspaceSpecification({ language }: { language: Language }) {
