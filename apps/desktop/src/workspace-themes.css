@@ -1,0 +1,165 @@
+/* A scoped preview uses the same color roles as the document. */
+:where(:root, [data-workspace-theme]) {
+  color-scheme: dark;
+  --canvas: #282c34;
+  --surface: #2e3440;
+  --soft: #343b47;
+  --raised: #3c4554;
+  --ink: #dcdfe4;
+  --body: var(--ink);
+  --muted: #adb7c7;
+  --subtle: var(--muted);
+  --line: #414956;
+  --line-light: var(--line);
+  --line-strong: #566171;
+  --accent: #61afef;
+  --accent-ink: #a8d4f4;
+  --accent-hover: #89c7ff;
+  --accent-soft: #474e5d;
+  --active-line: #687d96;
+  --on-accent: #182635;
+  --success: #98c379;
+  --warning: #e5c07b;
+  --error: #f0a8ad;
+  --error-mark: #e06c75;
+  --neutral-status: var(--muted);
+  --running-label: var(--accent-ink);
+
+  --focus: color-mix(in srgb, var(--accent) 20%, transparent);
+  --active-mark: color-mix(in srgb, var(--accent) 55%, transparent);
+  --status-halo: color-mix(in srgb, var(--accent) 24%, transparent);
+  --control-highlight: color-mix(in srgb, var(--on-accent) 15%, transparent);
+  --scroll-thumb: var(--line-strong);
+  --panel-highlight: color-mix(in srgb, var(--surface) 65%, var(--raised));
+  --panel-lift: linear-gradient(150deg, var(--panel-highlight) 0%, var(--surface) 58%);
+  --topbar-fill: var(--surface);
+  --dock-fill: linear-gradient(180deg, var(--surface), var(--canvas));
+  --tile-fill: linear-gradient(160deg, var(--soft) 0%, var(--surface) 62%);
+  --tile-inset: color-mix(in srgb, var(--ink) 5%, transparent);
+  --tile-inset-hover: color-mix(in srgb, var(--ink) 8%, transparent);
+  --tile-shadow: color-mix(in srgb, black 38%, transparent);
+  --tile-shadow-hover: color-mix(in srgb, black 55%, transparent);
+  --ring-fill: radial-gradient(circle, var(--soft), var(--canvas) 87%);
+  --ring-track: color-mix(in srgb, var(--muted) 33%, transparent);
+  --ring-inset: color-mix(in srgb, var(--ink) 5%, transparent);
+  --ring-shadow: color-mix(in srgb, black 44%, transparent);
+  --meter-divider: color-mix(in srgb, var(--ink) 7%, transparent);
+  --composer-inset: var(--tile-inset-hover);
+  --composer-inset-focus: color-mix(in srgb, var(--accent) 25%, transparent);
+  --composer-shadow: var(--tile-shadow-hover);
+  --composer-divider: var(--line);
+  --disabled-fill: var(--soft);
+  --conversation-fill: color-mix(in srgb, var(--ink) 3%, transparent);
+  --sheet-scrim: #080c12a8;
+  --dialog-scrim: #080c12ab;
+  --sheet-shadow: #06080b53;
+  --dialog-shadow: #0008;
+  --sheet-heading-fill: color-mix(in srgb, var(--canvas) 50%, transparent);
+  --journal-hover-fill: color-mix(in srgb, var(--accent) 9%, transparent);
+  --capability-form-fill: color-mix(in srgb, var(--canvas) 55%, transparent);
+}
+
+/* Preserve the existing default surface and effect colors. */
+:root:not([data-workspace-theme]), [data-workspace-theme="one-half-dark"] {
+  --neutral-status: #a3b3cc;
+  --running-label: var(--accent);
+  --focus: #61afef33;
+  --active-mark: #61afef85;
+  --status-halo: #61afef3d;
+  --control-highlight: #e0f3ff88;
+  --scroll-thumb: #647285;
+  --panel-highlight: #373f4d;
+  --topbar-fill: #323945;
+  --dock-fill: linear-gradient(180deg, #2c333e, #262b34);
+  --tile-fill: linear-gradient(160deg, #343c49 0%, #2c333e 62%, #2c323d);
+  --tile-inset: #f3f9ff0b;
+  --tile-inset-hover: #f3f9ff14;
+  --tile-shadow: #090d1370;
+  --tile-shadow-hover: #070a10a6;
+  --ring-fill: radial-gradient(circle, var(--soft), #232831 87%);
+  --ring-track: #7b8a9e55;
+  --ring-inset: #f4fbff0a;
+  --ring-shadow: #0b111780;
+  --meter-divider: #cedde50d;
+  --composer-inset: #f3f9ff13;
+  --composer-inset-focus: #e0f0ff4d;
+  --composer-shadow: #090e15b3;
+  --composer-divider: #d5e2ee18;
+  --disabled-fill: #cde2f20b;
+  --conversation-fill: #d0e4ff04;
+  --sheet-heading-fill: #252b3660;
+  --journal-hover-fill: #b8d7f012;
+  --capability-form-fill: #10141b26;
+}
+
+[data-workspace-theme="0x96f"] {
+  --canvas: #262427;
+  --surface: #2e2b30;
+  --soft: #36323a;
+  --raised: #423c46;
+  --ink: #fcfcfa;
+  --muted: #b8b3bd;
+  --line: #514a56;
+  --line-strong: #6e6573;
+  --accent: #49cae4;
+  --accent-ink: #aee8f4;
+  --accent-hover: #72d7eb;
+  --accent-soft: #2c454c;
+  --active-line: #5a8790;
+  --on-accent: #15282d;
+  --success: #bcdf59;
+  --warning: #ffca58;
+  --error: #ff9d9d;
+  --error-mark: #ff7272;
+}
+
+[data-workspace-theme="gruvbox-dark"] {
+  --canvas: #282828;
+  --surface: #32302f;
+  --soft: #3c3836;
+  --raised: #504945;
+  --ink: #ebdbb2;
+  --muted: #d5c4a1;
+  --line: #504945;
+  --line-strong: #807369;
+  --accent: #83a598;
+  --accent-ink: #b2cfbf;
+  --accent-hover: #a4bfb2;
+  --accent-soft: #3c4940;
+  --active-line: #758d80;
+  --on-accent: #222b26;
+  --success: #b8bb26;
+  --warning: #fabd2f;
+  --error: #fb977d;
+  --error-mark: #fb7055;
+}
+
+[data-workspace-theme="catppuccin-latte"] {
+  color-scheme: light;
+  --canvas: #eff1f5;
+  --surface: #f8f9fc;
+  --soft: #e6e9ef;
+  --raised: #dce0e8;
+  --ink: #4c4f69;
+  --muted: #5c5f77;
+  --line: #c8ceda;
+  --line-strong: #7d8597;
+  --accent: #1e66f5;
+  --accent-ink: #194eae;
+  --accent-hover: #1957ca;
+  --accent-soft: #dce7ff;
+  --active-line: #6b83b2;
+  --on-accent: #fff;
+  --success: #2f711f;
+  --warning: #83540b;
+  --error: #b61136;
+  --error-mark: #b61136;
+  --control-highlight: #ffffff47;
+  --tile-shadow: #4c4f691a;
+  --tile-shadow-hover: #4c4f6930;
+  --ring-shadow: #4c4f6929;
+  --sheet-scrim: #2834535e;
+  --dialog-scrim: #28345366;
+  --sheet-shadow: #28345338;
+  --dialog-shadow: #2834534d;
+}

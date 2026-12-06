@@ -36,14 +36,15 @@ import { goalGraphApi } from './goal-graph-api';
 import { graphDetailsShape, graphSummaryMeetsFloor, graphSummaryShape } from './goal-graph-guards';
 import { goalExecutionApi, goalRunShape } from './goal-execution-api';
 import { goalApi } from './goal-api';
-import { WorkspaceDock, WorkspaceMeter, WorkspaceSpecification, type WorkspacePanel } from './Workspace';
+import { WorkspaceAppearance, WorkspaceDock, WorkspaceMeter, type WorkspacePanel } from './Workspace';
+import { initialWorkspaceTheme, storeWorkspaceTheme, type WorkspaceTheme } from './workspace-themes';
 
 type View = 'work' | 'quick';
 type Filter = 'all' | 'active' | 'attention' | 'drafts' | 'done';
 type Tab = 'conversation' | 'artifacts' | 'details';
 type JournalFilter = 'all' | 'tasks' | 'messages' | 'approvals' | 'capabilities';
 type GoalRunTarget = { scopeId: string; runId: string; graph: boolean };
-type Dialog = 'create' | 'projects' | 'execution' | 'search' | 'conversion' | 'standalone' | 'specification' | null;
+type Dialog = 'create' | 'projects' | 'execution' | 'search' | 'conversion' | 'standalone' | null;
 const activeStates = new Set(['queued', 'running', 'starting', 'ready']);
 const attentionStates = new Set(['outcome_unknown', 'unknown', 'cancel_requested', 'failed', 'awaiting_approval', 'awaiting_acceptance', 'blocked']);
 const finishedStates = new Set(['accepted', 'cancelled', 'failed', 'execution_succeeded', 'validation_passed']);
@@ -71,6 +72,14 @@ function recordedSessionState(session: ManagedSession, language: Language) {
 
 export function App() {
   const [language, setLanguage] = useState<Language>(initialLanguage);
+  const [theme, setTheme] = useState(initialWorkspaceTheme);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.workspaceTheme = theme;
+  }, [theme]);
+  function selectTheme(theme: WorkspaceTheme) {
+    setTheme(theme);
+    storeWorkspaceTheme(theme);
+  }
   const t = messages[language], c = canvasMessages[language];
   const [view, setView] = useState<View>('work');
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -524,7 +533,6 @@ export function App() {
   const projectName = (id: string | undefined) => (id ? projectById.get(id)?.name : undefined) ?? t.localDrafts;
   const intentTask=taskIntent&&selectedId===taskIntent.taskId?tasks.find(task=>task.id===taskIntent.taskId&&task.project_id===taskIntent.projectId):undefined;
   const zh = language === 'zh';
-  const specificationTitle = zh ? '界面规格' : 'Interface specifications';
   const closeDialog = () => {
     if (createInFlight.current && (dialog === 'create' || dialog === 'conversion')) return;
     setDialog(null);
@@ -542,7 +550,7 @@ export function App() {
   const statusLabel = zh ? '状态' : 'Status';
   const progressLabel = zh ? '完成进度' : 'Completion progress';
   const unknownProgress = zh ? '未知' : 'Unknown';
-  const dialogTitle = dialog === 'create' ? c.newTask : dialog === 'specification' ? specificationTitle : dialog === 'standalone' ? standaloneConversationMessages[language].title : dialog === 'projects' ? c.projectSettings : dialog === 'execution' ? c.execution : dialog === 'search' ? c.searchTasks : c.convertTitle;
+  const dialogTitle = dialog === 'create' ? c.newTask : dialog === 'standalone' ? standaloneConversationMessages[language].title : dialog === 'projects' ? c.projectSettings : dialog === 'execution' ? c.execution : dialog === 'search' ? c.searchTasks : c.convertTitle;
   const matches = query.trim() ? tasks.filter(task => task.goal.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : tasks;
   const eventPager = <>{windowReplacement && <p role="status">{windowReplacement === 'bytes' ? t.windowBudget : t.windowLimit}</p>}{byteLimitedPage && <p role="status">{t.bytePageLimit}</p>}{eventPageMore && <div className="event-page-controls"><p className="hint">{t.eventPageMore}</p><button onClick={() => void loadNextEvents()} disabled={busy || status !== 'connected' || eventRead === 'loading'}>{t.nextEvents}</button></div>}</>;
   const connectionLabel = status === 'disconnected' ? c.offline : t[status];
@@ -588,9 +596,10 @@ export function App() {
     <h3 className="workspace-settings-heading">{c.sections[settingsSection]}</h3>
     {settingsSection === 'general' && <dl className="workspace-settings">
       <div><dt><label htmlFor="ui-language">{t.language}</label><small>{zh ? '选择界面语言' : 'Choose the interface language'}</small></dt><dd>{languageSelect}</dd></div>
-      <div><dt>{c.appearance}</dt><dd>One Half Dark</dd></div>
-      <div><dt>{c.sections.background}<small>{zh ? '当前连接状态' : 'Current connection status'}</small></dt><dd>{connectionStatus}</dd></div>
-      <div><dt>{specificationTitle}<small>{zh ? '查看内容宽度、字号与组件尺寸' : 'Review layout, typography, and control sizes'}</small></dt><dd><button type="button" onClick={() => setDialog('specification')}>{zh ? '查看规格' : 'View specifications'}</button></dd></div>
+      <div className="workspace-appearance">
+        <dt id="workspace-appearance-label">{c.appearance}</dt>
+        <dd><WorkspaceAppearance theme={theme} onChange={selectTheme} previewTitle={c.themePreview} previewState={t.running} /></dd>
+      </div>
     </dl>}
     {settingsSection === 'background' && <><BackgroundService language={language} connected={status === 'connected'} /><BackgroundServiceSettings language={language} /></>}
     {settingsSection === 'recovery' && <RecoveryCenter language={language} controller={recovery} />}
@@ -819,7 +828,6 @@ export function App() {
         <p>{c.creation.stepTwo}</p><h3 tabIndex={-1} data-dialog-autofocus>{c.creation.executionStep}</h3>
         <p>{intentTask.goal}</p><button type="button" className="text-button" data-testid="finish-task-configuration" onClick={closeDialog}>{c.creation.finishLater}</button>
       </div>}
-      {dialog === 'specification' && <WorkspaceSpecification language={language} />}
       {dialog === 'projects' && <>
         <div className="workspace-project-controls">
           <div><label htmlFor="workspace-project">{t.projects}</label><select id="workspace-project" data-dialog-autofocus value={projectId} onChange={event => { setProjectId(event.target.value); }}>

@@ -24,7 +24,9 @@ On Apple Silicon, open the desktop from the repository root:
 bash scripts/desktop-dev.sh start
 ```
 
-The One Half Dark workspace uses six task columns at desktop widths and scales down to two in narrow windows. Progress shows 0% for drafts and 100% when the Core records a verified acceptance. Other tasks show an unknown indicator until a numeric value can be established. Open **Projects & workspaces** to filter cards by project or task state. Select the first **New task** card or press **⌘N** to enter the task goal and choose a project. Save a draft or continue to the task’s workspace and execution authorization. The task dashboard displays task status and recorded progress.
+The workspace uses six task columns at desktop widths and scales down to two in narrow windows. Progress shows 0% for drafts and 100% when the Core records a verified acceptance. Other tasks show an unknown indicator until a numeric value can be established. Open **Projects & workspaces** to filter cards by project or task state. Select the first **New task** card or press **⌘N** to enter the task goal and choose a project. Save a draft or continue to the task’s workspace and execution authorization. The task dashboard displays task status and recorded progress.
+
+Open **Configuration → General → Appearance** to preview and select One Half Dark, 0x96f, Gruvbox Dark or Catppuccin Latte. The selection applies immediately throughout the window and is saved locally.
 
 To try the managed Skill workflow, open **Capabilities → Skills → Add Skill**, select an eligible managed Codex connection, and review a local Skill folder supported by the form. The original native confirmation creates a separate named connection. Open **History** and choose the **Capabilities** event filter to inspect the recorded creation. If you open history while an operation is still pending, use its refresh button after the operation finishes.
 

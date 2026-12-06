@@ -99,6 +99,58 @@ it('exposes the history loading, failed-read and retry states in the panel', asy
   expect(history.queryByRole('alert')).toBeNull();
 });
 
+it('switches the document palette with keyboard and persists it across workspace mounts', async () => {
+  const user = userEvent.setup();
+  const app = render(<App />);
+  await user.click(await screen.findByRole('button', { name: 'Configuration' }));
+  const configuration = screen.getByRole('dialog', { name: 'Configuration' });
+  expect(configuration.querySelectorAll('.workspace-settings > div')).toHaveLength(2);
+  expect(within(configuration).getByLabelText('Language')).toBeVisible();
+  expect(within(configuration).getByRole('button', { name: 'Background' })).toBeVisible();
+  const appearance = within(screen.getByRole('radiogroup', { name: 'Appearance' }));
+  const names = ['One Half Dark', '0x96f', 'Gruvbox Dark', 'Catppuccin Latte'];
+  const choices = appearance.getAllByRole('radio');
+  expect(choices).toHaveLength(names.length);
+  for (const choice of choices) {
+    const preview = choice.closest('label')?.querySelector('.workspace-theme-preview');
+    expect(preview?.children).toHaveLength(1);
+    expect(preview?.firstElementChild).toHaveClass('workspace-theme-preview-task');
+  }
+  expect(appearance.getByRole('radio', { name: names[0] })).toBeChecked();
+  expect(document.documentElement).toHaveAttribute('data-workspace-theme', 'one-half-dark');
+
+  for (const [id, name] of [
+    ['0x96f', names[1]], ['gruvbox-dark', names[2]], ['catppuccin-latte', names[3]],
+  ]) {
+    const radio = appearance.getByRole('radio', { name });
+    radio.focus();
+    await user.keyboard(' ');
+    expect(radio).toBeChecked();
+    expect(document.documentElement).toHaveAttribute('data-workspace-theme', id);
+    expect(localStorage.getItem('agentbaton.theme')).toBe(id);
+  }
+
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: 'Projects & workspaces' }));
+  const projects = screen.getByRole('dialog', { name: 'Projects & workspaces' });
+  expect(document.body).toContainElement(projects);
+  expect(projects.closest('[data-workspace-theme]')).toBe(document.documentElement);
+  expect(document.documentElement).toHaveAttribute('data-workspace-theme', 'catppuccin-latte');
+  app.unmount();
+
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: 'Configuration' }));
+  expect(screen.getByRole('radio', { name: 'Catppuccin Latte' })).toBeChecked();
+});
+
+it('falls back to One Half Dark for an unrecognized stored theme', async () => {
+  localStorage.setItem('agentbaton.theme', 'unsupported-theme');
+  render(<App />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Configuration' }));
+  expect(screen.getByRole('radio', { name: 'One Half Dark' })).toBeChecked();
+  expect(document.documentElement).toHaveAttribute('data-workspace-theme', 'one-half-dark');
+});
+
 it('keeps task shortcuts and stores the real language setting', async () => {
   const user = userEvent.setup();
   render(<App />);
@@ -111,12 +163,12 @@ it('keeps task shortcuts and stores the real language setting', async () => {
   expect(screen.getByLabelText('Task goal')).toHaveFocus();
   await user.type(screen.getByLabelText('Task goal'), 'A draft to keep');
   await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('button', { name: 'Configuration' }));
-  const specifications = screen.getByRole('button', { name: 'View specifications' });
-  await user.click(specifications);
-  expect(screen.getByRole('dialog', { name: 'Interface specifications' })).toBeVisible();
+  const projects = screen.getByRole('button', { name: 'Projects & workspaces' });
+  await user.click(projects);
+  expect(screen.getByRole('dialog', { name: 'Projects & workspaces' })).toBeVisible();
   await user.keyboard('{Escape}');
-  expect(specifications).toHaveFocus();
+  expect(projects).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Configuration' }));
   await user.selectOptions(screen.getByLabelText('Language'), 'zh');
   expect(await screen.findByRole('dialog', { name: '配置' })).toBeVisible();
   expect(localStorage.getItem('agentbaton.language')).toBe('zh');
