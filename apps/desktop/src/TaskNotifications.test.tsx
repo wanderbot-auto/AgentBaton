@@ -119,16 +119,16 @@ describe('in-app Task notifications', () => {
     const original = screen.getByText(/Original observation/).closest('details');
     expect(original).toHaveAttribute('open');
     expect(api.events).toHaveBeenCalledWith(0);
-    // The same source must reposition History again after the user scrolls away.
-    const originalRow = document.getElementById('journal-event-event-100')!;
-    const scrollIntoView = vi.fn();
-    Object.defineProperty(originalRow, 'scrollIntoView', { configurable: true, value: scrollIntoView });
+    // Revisiting the same source opens the journal disclosure again.
+    (original as HTMLDetailsElement).open = false;
+    await user.click(within(screen.getByRole('dialog', { name: 'History' })).getByRole('button', { name: 'Close' }));
     await user.click(screen.getByRole('button', { name: 'Notifications (1)' }));
     await user.click(screen.getByText('Sources (1)'));
     await user.click(within(screen.getByRole('dialog')).getByText('session.outcome_unknown'));
     await user.click(screen.getByRole('button', { name: 'View loaded original event' }));
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' }));
-    expect(original).toHaveAttribute('open');
+    const reopened = within(screen.getByRole('dialog', { name: 'History' }));
+    expect(reopened.getByText(/Original observation/).closest('details')).toHaveAttribute('open');
+    await user.click(reopened.getByRole('button', { name: 'Close' }));
     await user.click(screen.getByRole('button', { name: 'Notifications (1)' }));
     await user.click(screen.getByRole('button', { name: 'Open task' }));
     expect(screen.getByTestId('task-thread')).toHaveAttribute('data-task-id', task.id);
@@ -144,7 +144,7 @@ describe('in-app Task notifications', () => {
     await user.click(screen.getByRole('button', { name: 'Close notifications' }));
     let resolveOld!: (value: ReturnType<typeof snapshot>) => void;
     vi.mocked(api.snapshot).mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.focus(window);
     await user.click(screen.getByRole('button', { name: 'Notifications (1)' }));
     expect(screen.getByTestId('task-notification')).toHaveTextContent('Last observed');
     await openSettings(user);
@@ -152,7 +152,7 @@ describe('in-app Task notifications', () => {
     await user.click(screen.getByRole('button', { name: 'Close notifications' }));
     vi.mocked(sessionApi.sessionsList).mockRejectedValueOnce(new DaemonError('CONFLICT', 'Session projection unavailable', 'none'));
     vi.mocked(api.events).mockResolvedValueOnce({ events: [], next_cursor: 50, sequence: 100, gap: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.focus(window);
     await screen.findByText('Session projection unavailable', { exact: false });
     await act(async () => resolveOld(snapshot([{ ...task, state: 'accepted' }])));
     await user.click(screen.getByRole('button', { name: 'Notifications (1)' }));
@@ -192,7 +192,7 @@ describe('in-app Task notifications', () => {
     await user.click(screen.getByRole('button', { name: 'Close notifications' }));
     const wrongOriginal = { ...event(2), event_id: first.event_id, aggregate_id: otherTask.id, payload: { reason: 'Other Task original must not be selected' } };
     vi.mocked(api.events).mockResolvedValueOnce({ events: [wrongOriginal, first], next_cursor: 100, sequence: 100, gap: false });
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.focus(window);
     await user.click(screen.getByRole('button', { name: 'Notifications (1)' }));
     await user.click(screen.getByText('Sources (1)'));
     await user.click(within(screen.getByRole('dialog')).getByText('session.outcome_unknown'));
@@ -203,7 +203,7 @@ describe('in-app Task notifications', () => {
     expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Close notifications' }));
     vi.mocked(api.events).mockResolvedValueOnce({ events: [first], next_cursor: 100, sequence: 100, gap: false });
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.focus(window);
     await user.click(screen.getByRole('button', { name: 'Notifications (1)' }));
     await user.click(screen.getByText('Sources (1)'));
     await user.click(within(screen.getByRole('dialog')).getByText('session.outcome_unknown'));

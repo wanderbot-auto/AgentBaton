@@ -17,7 +17,7 @@ vi.mock('./recovery-center-api', async importOriginal => ({
 }));
 
 const task: Task = {
-  id: 'preview-task', goal: 'Review the working draft', state: 'draft', revision: 1,
+  id: 'workspace-task', goal: 'Review the working draft', state: 'draft', revision: 1,
   created_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-29T00:00:00Z',
 };
 const { derived } = managedSkillFixture();
@@ -40,7 +40,7 @@ beforeEach(() => {
 
 it('switches tools directly, restores focus and preserves the current task', async () => {
   const user = userEvent.setup();
-  render(<App workspacePreview />);
+  render(<App />);
   await user.click(await screen.findByRole('button', { name: /Open task: Review the working draft/ }));
   const thread = screen.getByTestId('task-thread');
   const dock = within(screen.getByRole('navigation', { name: 'Workspace tools' }));
@@ -68,7 +68,7 @@ it('switches tools directly, restores focus and preserves the current task', asy
 
 it('re-reads journal events on entry and shows the connection and the underlying event', async () => {
   const user = userEvent.setup();
-  render(<App workspacePreview />);
+  render(<App />);
   await screen.findByRole('button', { name: /Open task: Review/ });
   vi.mocked(api.events).mockResolvedValue({ events: [skillEvent], sequence: 1, next_cursor: 1, gap: false });
   await user.click(screen.getByRole('button', { name: 'History' }));
@@ -83,7 +83,7 @@ it('re-reads journal events on entry and shows the connection and the underlying
 });
 
 it('exposes the history loading, failed-read and retry states in the panel', async () => {
-  render(<App workspacePreview />);
+  render(<App />);
   await screen.findByRole('button', { name: /Open task: Review/ });
   let reject!: (reason: Error) => void;
   vi.mocked(api.events).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
@@ -101,7 +101,7 @@ it('exposes the history loading, failed-read and retry states in the panel', asy
 
 it('keeps task shortcuts and stores the real language setting', async () => {
   const user = userEvent.setup();
-  render(<App workspacePreview />);
+  render(<App />);
   await screen.findByRole('button', { name: /Open task: Review/ });
   await user.click(screen.getByRole('button', { name: 'History' }));
   await user.keyboard('{Control>}k{/Control}');
@@ -129,7 +129,7 @@ it('focuses the new-task input when the daemon finishes connecting', async () =>
   let connected!: () => void;
   vi.mocked(api.snapshot).mockReturnValueOnce(new Promise(resolve => { connected = () => resolve(snapshot); }));
   const user = userEvent.setup();
-  render(<App workspacePreview />);
+  render(<App />);
   await user.keyboard('{Control>}n{/Control}');
   expect(screen.queryByTestId('goal-input')).toBeNull();
   await act(async () => connected());
@@ -142,14 +142,25 @@ it('shows observed state without inventing a running task percentage', async () 
     tasks: [task, { ...task, id: 'active-task', goal: 'Check the ongoing task', state: 'running' }],
     sequence: 1, api_version: 1, database_schema_version: 19,
   });
-  render(<App workspacePreview />);
-  const draft = await screen.findByRole('button', { name: /Review the working draft.*0%/ });
-  const active = screen.getByRole('button', { name: /Check the ongoing task.*Unknown/ });
+  render(<App />);
+  const draft = await screen.findByRole('button', { name: /Review the working draft/ });
+  const active = screen.getByRole('button', { name: /Check the ongoing task/ });
+  expect(draft).toHaveAccessibleDescription('Draft · Completion progress 0%');
+  expect(active).toHaveAccessibleDescription('Running · Completion progress Unknown');
   expect(within(draft).getByText('0%')).toBeVisible();
   expect(within(active).getByText('—')).toBeVisible();
   await user.click(draft);
   expect(screen.getByRole('heading', { name: task.goal })).toHaveFocus();
   expect(within(screen.getByRole('complementary', { name: 'Task overview' })).getByText('0%')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Back to tasks' }));
-  expect(screen.getByRole('button', { name: /Review the working draft.*0%/ })).toHaveFocus();
+  expect(screen.getByRole('button', { name: /Review the working draft/ })).toHaveFocus();
+});
+
+it('loads drafts added by another client when the task workspace regains focus', async () => {
+  vi.mocked(api.snapshot).mockResolvedValue({ tasks: [], sequence: 0, api_version: 1, database_schema_version: 19 });
+  render(<App />);
+  await screen.findByText('Local daemon connected');
+  vi.mocked(api.snapshot).mockResolvedValue({ tasks: [task], sequence: 1, api_version: 1, database_schema_version: 19 });
+  fireEvent.focus(window);
+  expect(await screen.findByRole('button', { name: 'Open task: ' + task.goal })).toBeVisible();
 });

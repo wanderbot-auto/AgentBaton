@@ -28,7 +28,7 @@ import { StandaloneConversations } from './StandaloneConversations';
 import { standaloneConversationMessages } from './standalone-conversations-i18n';
 import { TaskIntegration } from './TaskIntegration';
 import { FactoryRuntime } from './FactoryRuntime';
-import { Icon, type IconName } from './Icons';
+import { Icon } from './Icons';
 import { earlierEventWindow, type WindowReplacement } from './event-window';
 import { TaskNotifications } from './TaskNotifications';
 import { groupTranscript, taskMessageText, useTaskThreadHistory } from './task-thread-history';
@@ -36,14 +36,14 @@ import { goalGraphApi } from './goal-graph-api';
 import { graphDetailsShape, graphSummaryMeetsFloor, graphSummaryShape } from './goal-graph-guards';
 import { goalExecutionApi, goalRunShape } from './goal-execution-api';
 import { goalApi } from './goal-api';
-import { WorkspaceDock, WorkspaceMeter, WorkspaceSpecification, type WorkspacePanel } from './WorkspacePreview';
+import { WorkspaceDock, WorkspaceMeter, WorkspaceSpecification, type WorkspacePanel } from './Workspace';
 
-type View = 'work' | 'tasks' | 'capabilities' | 'history' | 'quick';
+type View = 'work' | 'quick';
 type Filter = 'all' | 'active' | 'attention' | 'drafts' | 'done';
 type Tab = 'conversation' | 'artifacts' | 'details';
 type JournalFilter = 'all' | 'tasks' | 'messages' | 'approvals' | 'capabilities';
 type GoalRunTarget = { scopeId: string; runId: string; graph: boolean };
-type Dialog = 'projects' | 'execution' | 'search' | 'settings' | 'conversion' | 'standalone' | 'specification' | null;
+type Dialog = 'projects' | 'execution' | 'search' | 'conversion' | 'standalone' | 'specification' | null;
 const activeStates = new Set(['queued', 'running', 'starting', 'ready']);
 const attentionStates = new Set(['outcome_unknown', 'unknown', 'cancel_requested', 'failed', 'awaiting_approval', 'awaiting_acceptance', 'blocked']);
 const finishedStates = new Set(['accepted', 'cancelled', 'failed', 'execution_succeeded', 'validation_passed']);
@@ -69,35 +69,21 @@ function recordedSessionState(session: ManagedSession, language: Language) {
   return `${process} · ${turnLabel}`;
 }
 
-export function App({ workspacePreview = false, onSwitchWorkspace }: {
-  workspacePreview?: boolean;
-  onSwitchWorkspace?: () => void;
-} = {}) {
+export function App() {
   const [language, setLanguage] = useState<Language>(initialLanguage);
   const t = messages[language], c = canvasMessages[language];
-  const [currentView, setView] = useState<View>('work');
-  const view = workspacePreview && (currentView === 'capabilities' || currentView === 'history') ? 'work' : currentView;
-  const [navCollapsed, setNavCollapsed] = useState(false);
-  const [mobileNav, setMobileNav] = useState(false);
-  const [mobileLayout, setMobileLayout] = useState(() => window.matchMedia?.('(max-width:759px)').matches ?? false);
-  useEffect(() => {
-    const media = window.matchMedia?.('(max-width:759px)');
-    if (!media) return;
-    const change = () => { setMobileLayout(media.matches); setMobileNav(false); };
-    media.addEventListener('change', change);
-    return () => media.removeEventListener('change', change);
-  }, []);
+  const [view, setView] = useState<View>('work');
   const [dialog, setDialog] = useState<Dialog>(null);
   const [historyFilter, setHistoryFilter] = useState<JournalFilter>('all');
-  const [workspacePanel, setWorkspacePanel] = useState<WorkspacePanel | null>(null);
-  const panel = workspacePreview ? workspacePanel : null;
+  const [panel, setWorkspacePanel] = useState<WorkspacePanel | null>(null);
+  const [returnToCapabilities, setReturnToCapabilities] = useState(false);
   const panelOpener = useRef<HTMLElement | null>(null);
-  const previewCopy = language === 'zh'
-    ? { workspace: '任务工作区', tools: '工作区工具', settings: '配置', dark: 'One Half Dark', preview: '打开新版工作区预览', classic: '返回原界面', loading: '正在读取历史…', historyError: '无法读取最新历史。', categories: '能力类别', sections: '配置类别' }
-    : { workspace: 'Task workspace', tools: 'Workspace tools', settings: 'Configuration', dark: 'One Half Dark', preview: 'Open workspace preview', classic: 'Switch to classic workspace', loading: 'Loading history…', historyError: 'Could not load the latest history.', categories: 'Capability category', sections: 'Configuration section' };
+  const workspaceCopy = language === 'zh'
+    ? { workspace: '任务工作区', tools: '工作区工具', settings: '配置', loading: '正在读取历史…', historyError: '无法读取最新历史。', categories: '能力类别', sections: '配置类别' }
+    : { workspace: 'Task workspace', tools: 'Workspace tools', settings: 'Configuration', loading: 'Loading history…', historyError: 'Could not load the latest history.', categories: 'Capability category', sections: 'Configuration section' };
   const [capability, setCapability] = useState<'connections' | 'skills' | 'mcp'>('connections');
   const [settingsSection, setSettingsSection] = useState<'general' | 'background' | 'recovery' | 'hosts'>('general');
-  const recovery=useRecoveryCenter(dialog==='settings' || panel==='settings');
+  const recovery=useRecoveryCenter(panel === 'settings');
   const hostRegistration = useHostRegistrationSession();
   const [taskIntent,setTaskIntent] = useState<{taskId:string;projectId:string|undefined;action:TaskAction;key:string;goalRun?:GoalRunTarget}|null>(null);
   const [detailsTaskId,setDetailsTaskId]=useState<string>();
@@ -148,7 +134,7 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
   const desktopScroll = useRef(0);
   const taskOrigin = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!workspacePreview || !pageScroll.current) return;
+    if (!pageScroll.current) return;
     const scroll = pageScroll.current;
     scroll.scrollTop = view === 'quick' || selectedId ? 0 : desktopScroll.current;
     if (!selectedId && view !== 'quick' && taskOrigin.current) {
@@ -156,10 +142,10 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
         .find(node => node.dataset.taskId === taskOrigin.current)?.focus({ preventScroll: true });
       taskOrigin.current = null;
     }
-  }, [workspacePreview, selectedId, view]);
+  }, [selectedId, view]);
   useEffect(() => {
-    if (workspacePreview && selectedId) taskHeading.current?.focus({ preventScroll: true });
-  }, [workspacePreview, selectedId]);
+    if (selectedId) taskHeading.current?.focus({ preventScroll: true });
+  }, [selectedId]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const [composerFocusRequest, requestComposerFocus] = useState(0);
   const handledComposerFocus = useRef(0);
@@ -238,11 +224,15 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
   const taskPhase = selected && (observedState(selected) === 'outcome_unknown' ? 'outcome_unknown' : runBrief?.state ?? selected.state);
   const needsRecovery = taskPhase === 'outcome_unknown' || uncertainTaskSend;
   const canCompose = !!readySession && !needsRecovery && (taskPhase === 'draft' || taskPhase === 'running');
-  function openSettings(section: typeof settingsSection = 'general') {
-    setSettingsSection(section);
-    if (workspacePreview) openWorkspacePanel('settings');
-    else setDialog('settings');
+  function openRecovery() {
+    setReturnToCapabilities(panel === 'capabilities');
+    setSettingsSection('recovery');
+    openWorkspacePanel('settings');
   }
+  const closeWorkspacePanel = useCallback(() => {
+    setWorkspacePanel(returnToCapabilities ? 'capabilities' : null);
+    setReturnToCapabilities(false);
+  }, [returnToCapabilities]);
   const refresh = useCallback(async (silent = false) => {
     const request = ++refreshSequence.current;
     setTasksFresh(false); setSessionsFresh(false); setEventsFresh(false); setEventRead('loading');
@@ -294,6 +284,12 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
   }, [language]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
+    if (status !== 'connected' || busy || sendBusy || dialog || panel) return;
+    function refreshOnFocus() { void refresh(true); }
+    window.addEventListener('focus', refreshOnFocus);
+    return () => window.removeEventListener('focus', refreshOnFocus);
+  }, [status, busy, sendBusy, dialog, panel, refresh]);
+  useEffect(() => {
     if (status !== 'connected' || busy || dialog || panel) return;
     if (!selectedId && !tasks.some(task => activeStates.has(task.state) || task.state === 'cancel_requested')) return;
     const timer = setTimeout(() => void refresh(true), 1500);
@@ -304,7 +300,7 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
     try { localStorage.setItem('agentbaton.language', language); } catch { /* UI storage failure never changes execution authority. */ }
   }, [language]);
   const newTask = useCallback(() => {
-    setView('work'); setSelectedId(undefined); setGoal(''); setTab('conversation'); setMobileNav(false); setDialog(null); createKey.current = null;
+    setView('work'); setSelectedId(undefined); setGoal(''); setTab('conversation'); setDialog(null); createKey.current = null;
     requestComposerFocus(current => current + 1);
   }, []);
   useEffect(() => {
@@ -312,7 +308,7 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
       if (dialog || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (panel && event.key === 'Escape') {
         event.preventDefault();
-        setWorkspacePanel(null);
+        closeWorkspacePanel();
         return;
       }
       if (panel === 'settings') return;
@@ -331,7 +327,7 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
     }
     document.addEventListener('keydown', shortcut);
     return () => document.removeEventListener('keydown', shortcut);
-  }, [dialog, panel, selectedId, newTask]);
+  }, [dialog, panel, selectedId, newTask, closeWorkspacePanel]);
   function showError(e: unknown) {
     setError((e instanceof Error ? e.message : String(e)) + (e instanceof DaemonError && e.sideEffectState === 'unknown' ? ` ${t.sideEffectUnknown}` : ''));
   }
@@ -344,7 +340,7 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
       const targetProject = projectOverride ?? projectId;
       const task = targetProject ? await api.create(text, createKey.current, targetProject) : await api.create(text, createKey.current);
       createKey.current = null; setGoal(''); if (summary !== undefined) { setQuickSummary(''); setQuickSummaryProject(undefined); }
-      setSelectedId(task.id); setView('tasks'); setTab('conversation'); setDialog(null);
+      setSelectedId(task.id); setView('work'); setTab('conversation'); setDialog(null);
       await refresh();
     } catch (e) { showError(e); }
     finally { setBusy(false); }
@@ -428,11 +424,11 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
     finally { setBusy(false); }
   }
   function openTask(id: string) {
-    if (workspacePreview && !selectedId && showingCanvas) {
+    if (!selectedId && showingCanvas) {
       desktopScroll.current = pageScroll.current?.scrollTop ?? 0;
       taskOrigin.current = id;
     }
-    eventRequestCursor.current = undefined; setSelectedId(id); setGoal(''); setTab('conversation'); setView('tasks'); setDialog(null); setMobileNav(false); createKey.current = null;
+    eventRequestCursor.current = undefined; setSelectedId(id); setGoal(''); setTab('conversation'); setView('work'); setDialog(null); createKey.current = null;
   }
   function refreshLatestHistory() {
     eventRequestCursor.current = undefined;
@@ -444,34 +440,28 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
     setWorkspacePanel(next);
   }
   function toggleWorkspacePanel(next: WorkspacePanel) {
-    const opening = panel !== next;
-    if (opening) panelOpener.current = null;
-    setWorkspacePanel(opening ? next : null);
-    if (opening && next === 'history') {
+    if (panel === next) {
+      closeWorkspacePanel();
+      return;
+    }
+    panelOpener.current = null;
+    setReturnToCapabilities(false);
+    setWorkspacePanel(next);
+    if (next === 'history') {
       setHistoryFilter('all');
       setFocusedEventId(undefined);
       refreshLatestHistory();
     }
-    if (opening && next === 'settings') setSettingsSection('general');
-  }
-  function switchWorkspace() {
-    setWorkspacePanel(null);
-    setDialog(null);
-    if (currentView === 'capabilities' || currentView === 'history') navigate('work');
-    onSwitchWorkspace?.();
+    if (next === 'settings') setSettingsSection('general');
   }
   function viewNotificationEvent(eventId: string) {
     setHistoryFilter('all');
     setFocusedEventId(eventId);
     setFocusedEventRequest(current => current + 1);
-    if (workspacePreview) {
-      openWorkspacePanel('history');
-      return;
-    }
-    setView('history'); setSelectedId(undefined); setDialog(null); setMobileNav(false);
+    openWorkspacePanel('history');
   }
-  function navigate(next: View) {
-    if (workspacePreview && next === 'history') {
+  function navigate(next: View | 'history') {
+    if (next === 'history') {
       if (panel !== 'history') {
         setHistoryFilter('all');
         openWorkspacePanel(next);
@@ -480,8 +470,8 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
       }
       return;
     }
-    if (next !== 'history') eventRequestCursor.current = undefined;
-    setView(next); setSelectedId(undefined); setMobileNav(false); setGoal(''); createKey.current = null;
+    eventRequestCursor.current = undefined;
+    setView(next); setSelectedId(undefined); setGoal(''); createKey.current = null;
   }
   const filtered = tasks.filter(task => {
     const state = observedState(task);
@@ -510,8 +500,7 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
       showError(failure);
     }
   }
-  const showingCanvas = view === 'work' || view === 'tasks';
-  const nav: [Exclude<View, 'quick'>, IconName, string][] = [['work', 'grid', c.space], ['tasks', 'task', t.tasks], ['capabilities', 'capabilities', t.capabilities], ['history', 'history', t.history]];
+  const showingCanvas = view === 'work';
   const projectName = (id: string | undefined) => (id ? projectById.get(id)?.name : undefined) ?? t.localDrafts;
   const intentTask=taskIntent&&selectedId===taskIntent.taskId?tasks.find(task=>task.id===taskIntent.taskId&&task.project_id===taskIntent.projectId):undefined;
   const zh = language === 'zh';
@@ -519,30 +508,28 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
   const closeDialog = () => setDialog(null);
   const progressFor = (task: Task) => task.state === 'draft' ? 0 : taskHasAcceptanceProjection(task) ? 100 : null;
   const selectedProgress = selected ? progressFor(selected) : null;
-  const composerAction = selected ? c.send : workspacePreview ? zh ? '创建草稿' : 'Create draft' : t.create;
-  const taskThreadConnections = workspacePreview
-    ? new Map(selectedSessions.map(session => [session.id, connectionById.get(session.connection_id)?.name]))
-    : null;
+  const composerAction = selected ? c.send : zh ? '创建草稿' : 'Create draft';
+  const taskThreadConnections = new Map(selectedSessions.map(session => [session.id, connectionById.get(session.connection_id)?.name]));
   const statusLabel = zh ? '状态' : 'Status';
   const progressLabel = zh ? '完成进度' : 'Completion progress';
   const unknownProgress = zh ? '未知' : 'Unknown';
-  const dialogTitle = dialog === 'specification' ? specificationTitle : dialog === 'standalone' ? standaloneConversationMessages[language].title : dialog === 'projects' ? c.projectSettings : dialog === 'execution' ? c.execution : dialog === 'search' ? c.searchTasks : dialog === 'conversion' ? c.convertTitle : c.settings;
+  const dialogTitle = dialog === 'specification' ? specificationTitle : dialog === 'standalone' ? standaloneConversationMessages[language].title : dialog === 'projects' ? c.projectSettings : dialog === 'execution' ? c.execution : dialog === 'search' ? c.searchTasks : c.convertTitle;
   const matches = query.trim() ? tasks.filter(task => task.goal.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : tasks;
-  const eventPager = <>{windowReplacement && <p role="status">{windowReplacement === 'bytes' ? t.windowBudget : t.windowLimit}</p>}{byteLimitedPage && <p role="status">{t.bytePageLimit}</p>}{eventPageMore && <div className="event-page-controls"><p className="hint">{t.eventPageMore}</p><button onClick={() => void loadNextEvents()} disabled={busy || status !== 'connected' || workspacePreview && eventRead === 'loading'}>{t.nextEvents}</button></div>}</>;
+  const eventPager = <>{windowReplacement && <p role="status">{windowReplacement === 'bytes' ? t.windowBudget : t.windowLimit}</p>}{byteLimitedPage && <p role="status">{t.bytePageLimit}</p>}{eventPageMore && <div className="event-page-controls"><p className="hint">{t.eventPageMore}</p><button onClick={() => void loadNextEvents()} disabled={busy || status !== 'connected' || eventRead === 'loading'}>{t.nextEvents}</button></div>}</>;
   const connectionLabel = status === 'disconnected' ? c.offline : t[status];
-  const connectionStatus = <span className={`connection task-notifications-connection ${status}`} role="status" title={workspacePreview ? connectionLabel : undefined}>
+  const connectionStatus = <span className={`connection task-notifications-connection ${status}`} role="status" title={connectionLabel}>
     <span className="status-dot" /><span className="connection-label">{connectionLabel}</span>
   </span>;
-  const capabilityNav = <div className="filter-row" role="group" aria-label={workspacePreview ? previewCopy.categories : t.capabilities}>
+  const capabilityNav = <div className="filter-row" role="group" aria-label={workspaceCopy.categories}>
       {(['connections', 'skills', 'mcp'] as const).map(section => <button key={section} type="button" aria-pressed={capability === section} onClick={() => setCapability(section)}>{c.sections[section]}</button>)}
     </div>;
   const capabilityContent = <>
-    {!workspacePreview && capabilityNav}
-    {workspacePreview && status === 'connecting' && <p role="status">{t.connecting}</p>}
-    {workspacePreview && status === 'disconnected' && <p role="status">{c.offline} <button type="button" onClick={() => void refresh()}>{t.reconnect}</button></p>}
-    {capability === 'connections' && <Connections language={language} connected={status === 'connected'} compact workspace={workspacePreview} />}
-    {capability === 'skills' && <ManagedSkills language={language} connected={status === 'connected'} workspace={workspacePreview} />}
-    {capability === 'mcp' && <ManagedMcps language={language} connected={status === 'connected'} workspace={workspacePreview} />}
+    {panel === 'capabilities' && <RecoveryBanner language={language} controller={recovery} onOpen={openRecovery} />}
+    {status === 'connecting' && <p role="status">{t.connecting}</p>}
+    {status === 'disconnected' && <p role="status">{c.offline} <button type="button" onClick={() => void refresh()}>{t.reconnect}</button></p>}
+    {capability === 'connections' && <Connections language={language} connected={status === 'connected'} compact workspace />}
+    {capability === 'skills' && <ManagedSkills language={language} connected={status === 'connected'} workspace />}
+    {capability === 'mcp' && <ManagedMcps language={language} connected={status === 'connected'} workspace />}
   </>;
   const journalLabels = c.journalFilters;
   const historyNav = <div className="filter-row" role="group" aria-label={journalLabels.label}>
@@ -552,63 +539,48 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
       </button>)}
   </div>;
   const historyContent = <>
-    {workspacePreview && <div className="workspace-history-toolbar section-heading">
+    <div className="workspace-history-toolbar section-heading">
       <h3>{historyFilter === 'all' ? zh ? '已记录的活动' : 'Recorded activity' : historyFilter === 'capabilities' ? t.capabilities : journalLabels[historyFilter]}</h3>
-      {eventRead === 'loading' && <p role="status">{previewCopy.loading}</p>}
-      {eventRead === 'error' && <p role="alert">{previewCopy.historyError}</p>}
+      {eventRead === 'loading' && <p role="status">{workspaceCopy.loading}</p>}
+      {eventRead === 'error' && <p role="alert">{workspaceCopy.historyError}</p>}
       <button type="button" className="icon-button" disabled={eventRead === 'loading' || busy} onClick={refreshLatestHistory} aria-label={t.refresh} title={t.refresh}><Icon name="refresh" /></button>
-    </div>}
-    {(!workspacePreview || eventRead === 'ready' || events.length > 0) && <EventList
-      events={events} language={language} filterable={!workspacePreview} workspaceFilter={workspacePreview ? historyFilter : undefined} empty={t.noEvents} focusedEventId={focusedEventId} focusRequest={focusedEventRequest}
-      capabilityEvents={workspacePreview} connectionName={id => connectionById.get(id)?.name}
+    </div>
+    {(eventRead === 'ready' || events.length > 0) && <EventList
+      events={events} language={language} filter={historyFilter} empty={t.noEvents} focusedEventId={focusedEventId} focusRequest={focusedEventRequest}
+      capabilityEvents connectionName={id => connectionById.get(id)?.name}
       taskName={id => tasks.find(task => task.id === id || sessions.some(session => session.id === id && session.task_id === task.id))?.goal} />}
     {eventPager}
-    {earliestCursor > 0 && <button onClick={() => void loadEarlier()} disabled={busy || status !== 'connected' || workspacePreview && eventRead === 'loading'}>{t.earlier}</button>}
+    {earliestCursor > 0 && <button onClick={() => void loadEarlier()} disabled={busy || status !== 'connected' || eventRead === 'loading'}>{t.earlier}</button>}
   </>;
-  const settingsNav = <div className="filter-row" role="group" aria-label={workspacePreview ? previewCopy.sections : c.settings}>{(['general','background','recovery','hosts'] as const).map(section =>
+  const settingsNav = <div className="filter-row" role="group" aria-label={workspaceCopy.sections}>{(['general','background','recovery','hosts'] as const).map(section =>
       <button key={section} type="button" aria-pressed={settingsSection === section} onClick={() => setSettingsSection(section)}>{c.sections[section]}</button>)}</div>;
   const languageSelect = <select id="ui-language" value={language} onChange={event => setLanguage(event.target.value as Language)}><option value="en">English</option><option value="zh">简体中文</option></select>;
   const settingsContent = <>
-    {!workspacePreview && settingsNav}
-    {workspacePreview && <h3 className="workspace-settings-heading">{c.sections[settingsSection]}</h3>}
-    {settingsSection === 'general' && workspacePreview && <dl className="workspace-settings">
+    <h3 className="workspace-settings-heading">{c.sections[settingsSection]}</h3>
+    {settingsSection === 'general' && <dl className="workspace-settings">
       <div><dt><label htmlFor="ui-language">{t.language}</label><small>{zh ? '选择界面语言' : 'Choose the interface language'}</small></dt><dd>{languageSelect}</dd></div>
-      <div><dt>{c.appearance}<small>{zh ? '工作区预览' : 'Workspace preview'}</small></dt><dd>{previewCopy.dark}{onSwitchWorkspace && <button type="button" onClick={switchWorkspace}>{previewCopy.classic}</button>}</dd></div>
+      <div><dt>{c.appearance}</dt><dd>One Half Dark</dd></div>
       <div><dt>{c.sections.background}<small>{zh ? '当前连接状态' : 'Current connection status'}</small></dt><dd>{connectionStatus}</dd></div>
       <div><dt>{specificationTitle}<small>{zh ? '查看内容宽度、字号与组件尺寸' : 'Review layout, typography, and control sizes'}</small></dt><dd><button type="button" onClick={() => setDialog('specification')}>{zh ? '查看规格' : 'View specifications'}</button></dd></div>
-    </dl>}
-    {settingsSection === 'general' && !workspacePreview && <dl className="settings-list">
-      <dt>{c.appearance}</dt>
-      <dd>
-        {c.light}
-        {onSwitchWorkspace && <div>
-          <button type="button" onClick={switchWorkspace}>{previewCopy.preview}</button>
-        </div>}
-      </dd>
-      <dt><label htmlFor="ui-language">{t.language}</label></dt>
-      <dd>{languageSelect}</dd>
-      <dt>{c.sections.background}</dt><dd>{status === 'disconnected' ? c.offline : t[status]}</dd>
     </dl>}
     {settingsSection === 'background' && <><BackgroundService language={language} connected={status === 'connected'} /><BackgroundServiceSettings language={language} /></>}
     {settingsSection === 'recovery' && <RecoveryCenter language={language} controller={recovery} />}
     {settingsSection === 'hosts' && <Hosts inline language={language} daemonConnected={status === 'connected'} session={hostRegistration} />}
   </>;
   return <>
-  <div inert={!!panel} className={`shell${workspacePreview ? ' workspace-preview' : ''}${navCollapsed ? ' nav-collapsed' : ''}${mobileNav ? ' mobile-nav-open' : ''}`}>
-    <header className="appbar"><div className="brand"><svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 19 11 4h5L8 19Zm9 1 7-13h4l-7 13Z" /></svg><span>AgentBaton</span></div>{workspacePreview ? <>
+  <div inert={!!panel} className="shell workspace-shell">
+    <header className="appbar"><div className="brand"><svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 19 11 4h5L8 19Zm9 1 7-13h4l-7 13Z" /></svg><span>AgentBaton</span></div>
       <nav className="workspace-nav" aria-label={language === 'zh' ? '主导航' : 'Main navigation'}>
-        <button type="button" aria-current={showingCanvas ? 'page' : undefined} aria-label={previewCopy.workspace} title={previewCopy.workspace} onClick={() => navigate('work')}><Icon name="grid" /></button>
+        <button type="button" aria-current={showingCanvas ? 'page' : undefined} aria-label={workspaceCopy.workspace} title={workspaceCopy.workspace} onClick={() => navigate('work')}><Icon name="grid" /></button>
         <button type="button" aria-current={view === 'quick' ? 'page' : undefined} aria-label={c.quick} title={c.quick} onClick={() => navigate('quick')}><Icon name="chat" /></button>
       </nav>
       <div className="location" />
       <button type="button" className="icon-button" aria-label={c.projectSettings} title={c.projectSettings} onClick={() => setDialog('projects')}><Icon name="folder" /></button>
       <button type="button" className="icon-button" aria-label={c.search} title={`${c.search} (⌘K)`} onClick={() => { setQuery(''); setDialog('search'); }}><Icon name="search" /></button>
       {(!showingCanvas || selected) && <button type="button" className="icon-button" aria-label={c.newTask} title={`${c.newTask} (⌘N)`} onClick={newTask}><Icon name="plus" /></button>}
-    </> : <><button className="icon-button nav-toggle" aria-label={c.toggleNav} aria-expanded={mobileLayout ? mobileNav : !navCollapsed} onClick={() => { if (mobileLayout) setMobileNav(value => !value); else setNavCollapsed(value => !value); }}><Icon name="panel" /></button><div className="location" />{connectionStatus}</>}<TaskNotifications tasks={tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} />{!workspacePreview && status !== 'disconnected' && <button className="icon-button" aria-label={t.refresh} disabled={busy} onClick={() => void refresh()}><Icon name="refresh" /></button>}</header>
-    {!workspacePreview && mobileNav && <button className="mobile-nav-dismiss" aria-label={c.close} onClick={() => setMobileNav(false)} />}
-    {!workspacePreview && <aside className="sidebar"><div className="sidebar-top"><button className="new-button" aria-label={c.newTask} title={`${c.newTask} (⌘N)`} onClick={newTask}><Icon name="plus" /><span>{c.newTask}</span></button><button className="nav-item" aria-label={c.search} title={`${c.search} (⌘K)`} onClick={() => { setQuery(''); setDialog('search'); }}><Icon name="search" /><span>{c.search}</span></button></div><nav aria-label={language === 'zh' ? '主导航' : 'Main navigation'}>{nav.map(([item, icon, label]) => <button className="nav-item" key={item} aria-current={view === item ? 'page' : undefined} onClick={() => navigate(item)} title={label}><Icon name={icon} /><span>{label}</span></button>)}</nav><div className="sidebar-projects"><div className="sidebar-label">{t.projects}</div><button className="nav-item" onClick={() => setDialog('projects')} title={c.projectSettings}><Icon name="plus" /><span>{c.projectSettings}</span></button>{projects.filter(project => !project.archived).map(project => <button className="nav-item" key={project.id} aria-pressed={projectId === project.id} onClick={() => { setProjectId(current => current === project.id ? '' : project.id); navigate('work'); }} title={project.name}><Icon name="folder" /><span>{project.name}</span></button>)}</div><div className="sidebar-bottom"><button className="nav-item" aria-current={view === 'quick' ? 'page' : undefined} onClick={() => navigate('quick')} title={c.quick}><Icon name="chat" /><span>{c.quick}</span></button><button className="nav-item" onClick={() => openSettings()} title={c.settings}><Icon name="settings" /><span>{c.settings}</span></button></div></aside>}
+      <TaskNotifications tasks={tasks} sessions={sessions} events={events} language={language} observation={{ connected: status === 'connected', tasksFresh, sessionsFresh, eventsFresh, eventSequence, eventLimited: eventGapObserved || earliestCursor > 0 || eventPageMore || byteLimitedPage || windowReplacement !== null }} onOpenTask={openTask} onViewEvent={viewNotificationEvent} /></header>
     <main className="main"><div ref={pageScroll} className={`page-scroll${showingCanvas ? ' has-composer' : ''}`}><div className="canvas">
-      <RecoveryBanner language={language} controller={recovery} onOpen={() => openSettings('recovery')} />
+      {!panel && <RecoveryBanner language={language} controller={recovery} onOpen={openRecovery} />}
       {messageRecoveryUnavailable && <p role="status">{recoveryLabels.unavailable}</p>}
       {!selected && uncertainSessions.size > recoveredMessages.length && <p role="status">{recoveryLabels.pending}</p>}
       {!selected && recoveredMessages.map(receipt => (
@@ -622,9 +594,9 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
         {error && <details><summary>{c.connectedHelp}</summary><pre>{error}</pre></details>}
       </section> : error && <p className="error" role="alert">{error}</p>}
       {showingCanvas && !selected && <>
-        {(!workspacePreview || !!projectId || filter !== 'all') && <div className="page-heading"><h1>{projectId ? projectName(projectId) : c.yourTasks}</h1>
-          {workspacePreview && filter !== 'all' && <button className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</button>}
-          {workspacePreview && projects.some(project => !project.archived) && <label className="workspace-project-filter">
+        {(!!projectId || filter !== 'all') && <div className="page-heading"><h1>{projectId ? projectName(projectId) : c.yourTasks}</h1>
+          {filter !== 'all' && <button className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</button>}
+          {projects.some(project => !project.archived) && <label className="workspace-project-filter">
             <span className="sr-only">{t.projects}</span>
             <select value={projectId} onChange={event => { setProjectId(event.target.value); createKey.current = null; }}>
               <option value="">{c.allProjects}</option>
@@ -633,10 +605,6 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
             </select>
           </label>}
         </div>}
-        {!workspacePreview && (tasks.length > 0 || status === 'connected') && <div className="filter-row" aria-label={c.filters}>
-          {(['all', 'active', 'attention', 'drafts', 'done'] as const).map(item =>
-            <button key={item} aria-pressed={filter === item} onClick={() => setFilter(item)}>{c[item]}</button>)}
-        </div>}
         {filtered.length > 0 ? <div className="task-grid">{filtered.map((task, index) => {
           const session = sessionByTask.get(task.id);
           const state = observedState(task);
@@ -644,42 +612,37 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
           const progress = session?.turn_state === 'completed' && state === 'running' ? [agent, c.replyRecorded].filter(Boolean).join(' · ') : undefined;
           const taskState = <span className={`task-state state-${state}`}><span className="status-dot" />{stateText(state)}</span>;
           const percent = progressFor(task);
-          return <button className="task-card" data-testid="task-card" data-task-id={task.id} data-state={workspacePreview ? state : undefined}
-            key={task.id} onClick={() => openTask(task.id)} onPointerMove={workspacePreview ? event => {
+          const progressText = percent === null ? unknownProgress : percent + '%';
+          const description = [stateText(state), progressLabel + ' ' + progressText, progress].filter(Boolean).join(' · ');
+          return <button className="task-card" data-testid="task-card" data-task-id={task.id} data-state={state}
+            key={task.id} onClick={() => openTask(task.id)} onPointerMove={event => {
               if (event.pointerType !== 'mouse') return;
               const tile = event.currentTarget;
               const bounds = tile.getBoundingClientRect();
               tile.style.setProperty('--light-x', `${event.clientX - bounds.left}px`);
               tile.style.setProperty('--light-y', `${event.clientY - bounds.top}px`);
-            } : undefined} onPointerLeave={workspacePreview ? event => {
+            }} onPointerLeave={event => {
               event.currentTarget.style.removeProperty('--light-x');
               event.currentTarget.style.removeProperty('--light-y');
-            } : undefined} title={workspacePreview ? task.goal : undefined} aria-label={workspacePreview
-              ? `${c.openTask}: ${task.goal} · ${stateText(state)} · ${progressLabel} ${percent === null ? unknownProgress : `${percent}%`}`
-              : `${c.openTask}: ${task.goal}`}>
-            {workspacePreview ? <>
-              <WorkspaceMeter value={percent} position={index} />
-              <h2>{task.goal}</h2>
-              {taskState}
-            </> : <>
-              <div className="card-top">{taskState}</div>
-              <h2>{task.goal}</h2>
-              {progress && <p className="card-footer">{progress}</p>}
-            </>}
+            }} title={task.goal} aria-label={c.openTask + ': ' + task.goal}
+            aria-description={description}>
+            <WorkspaceMeter value={percent} position={index} />
+            <h2>{task.goal}</h2>
+            {taskState}
           </button>;
         })}</div> : status === 'connected' && <p className="canvas-empty">
           {filter === 'all' ? projectId ? c.emptyProject : c.emptyTasks : c.noMatches}
           {filter !== 'all' && <button type="button" className="text-button" onClick={() => setFilter('all')}>{c.clearFilters}</button>}
         </p>}
       </>}
-      {showingCanvas && selected && <section className="task-thread" data-testid="task-thread" data-task-id={selected.id}><div className="thread-back"><button className="text-button" onClick={() => setSelectedId(undefined)}><Icon name="back" />{c.back}</button></div><div className="thread-heading"><h1 ref={taskHeading} tabIndex={workspacePreview ? -1 : undefined}>{selected.goal}</h1>{!workspacePreview && <span className={`task-state state-${taskPhase}`}><span className="status-dot" />{stateText(taskPhase!)}</span>}</div>
-        {workspacePreview && <aside className="workspace-task-summary" aria-label={zh ? '任务概览' : 'Task overview'}><dl>
+      {showingCanvas && selected && <section className="task-thread" data-testid="task-thread" data-task-id={selected.id}><div className="thread-back"><button className="text-button" onClick={() => setSelectedId(undefined)}><Icon name="back" />{c.back}</button></div><div className="thread-heading"><h1 ref={taskHeading} tabIndex={-1}>{selected.goal}</h1></div>
+        <aside className="workspace-task-summary" aria-label={zh ? '任务概览' : 'Task overview'}><dl>
           <div><dt>{statusLabel}</dt><dd><span className={`task-state state-${taskPhase}`}><span className="status-dot" />{stateText(taskPhase!)}</span></dd></div>
           <div><dt>{t.project}</dt><dd>{projectName(selected.project_id)}</dd></div>
           <div className="workspace-summary-progress"><dt>{progressLabel}</dt><dd>
             {selectedProgress === null ? unknownProgress : <><progress max={100} value={selectedProgress} aria-hidden="true" />{selectedProgress}%</>}
           </dd></div>
-        </dl></aside>}
+        </dl></aside>
         <div className="thread-tabs" role="tablist" aria-label={language === 'zh' ? '任务内容' : 'Task content'}>{(['conversation', 'artifacts', 'details'] as const).map(item => <button key={item} role="tab" aria-selected={tab === item} tabIndex={tab === item ? 0 : -1} id={`tab-${item}`} aria-controls={`panel-${item}`} onKeyDown={event => {
         const order: Tab[] = ['conversation', 'artifacts', 'details'];
         const index = order.indexOf(item);
@@ -688,12 +651,12 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
       }} onClick={() => {setTab(item);if(item==='details')setDetailsTaskId(selected.id);}}>{c[item]}</button>)}</div><div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === 'conversation' && <>
           {selected.state === 'draft' && !selectedSessions.length ? <>
-            {workspacePreview && <div className="conversation"><article className="agent-message"><header>
+            <div className="conversation"><article className="agent-message"><header>
               <strong>{zh ? '任务状态' : 'Task status'}</strong><WorkspaceTime timestamp={selected.updated_at} language={language} />
-            </header><p>{zh ? '待配置执行。' : 'Execution is awaiting configuration.'}</p></article></div>}
-            <div className={workspacePreview ? 'workspace-task-actions' : undefined}>
+            </header><p>{zh ? '待配置执行。' : 'Execution is awaiting configuration.'}</p></article></div>
+            <div className="workspace-task-actions">
               <button className="primary" disabled={busy || status !== 'connected'} onClick={() => navigateTask(selected, 'workspace')}>{c.configure}</button>
-              {workspacePreview && <button type="button" onClick={() => navigate('history')}>{zh ? '查看历史' : 'View history'}</button>}
+              <button type="button" onClick={() => navigate('history')}>{zh ? '查看历史' : 'View history'}</button>
             </div>
           </> : <>
             {taskPhase === 'awaiting_acceptance' || taskPhase === 'awaiting_approval' ? <div className="task-next">
@@ -712,7 +675,6 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
                 } else if (selected.project_id) navigateTask(selected, 'review');
               }}>{c.reconcile}</button>
             </div> : null}
-            {selectedConnection && !workspacePreview && <p className="thread-agent">{selectedConnection.name}</p>}
             <div className="conversation" aria-busy={history.loading}>
               {history.before !== null && <button className="text-button" type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadEarlier}>{c.olderMessages}</button>}
               {history.detached && <button type="button" disabled={history.loading || status !== 'connected'} onClick={history.loadLatest}>{c.latestMessages}</button>}
@@ -723,7 +685,7 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
               {history.ready && !transcript.length && !recoveredForTask.length && <p>{c.noMessages}</p>}
               {transcript.map(({first, user, text}, index) => !(index === 0 && user && history.before === null && text === selected.goal) &&
                 <article className={user ? 'user-message' : 'agent-message'} key={first.event_id}>
-                  {workspacePreview && <header><strong>{user ? zh ? '你' : 'You' : taskThreadConnections?.get(first.aggregate_id) ?? 'Agent'}</strong><WorkspaceTime timestamp={first.occurred_at} language={language} /></header>}
+                  <header><strong>{user ? zh ? '你' : 'You' : taskThreadConnections.get(first.aggregate_id) ?? 'Agent'}</strong><WorkspaceTime timestamp={first.occurred_at} language={language} /></header>
                   <p>{text}</p>
                 </article>)}
               {recoveredForTask.map(receipt => <article className="user-message" key={receipt.turn_id}>
@@ -768,52 +730,49 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
           </details>
         </div>}
       </div></section>}
-      {!workspacePreview && view === 'capabilities' && <><div className="page-heading"><h1>{t.capabilities}</h1></div>{capabilityContent}</>}
-      {!workspacePreview && view === 'history' && <><div className="page-heading"><h1>{t.history}</h1></div>{historyContent}</>}
-      {view === 'quick' && <>{!workspacePreview && <button type="button" disabled={busy} onClick={()=>setDialog('standalone')}>{standaloneConversationMessages[language].entry}</button>}<QuickConversation workspace={workspacePreview} standalone={<button type="button" disabled={busy} onClick={()=>setDialog('standalone')}>{standaloneConversationMessages[language].entry}</button>} language={language} connected={status === 'connected'} busy={busy||sendBusy||messageRecoveryUnavailable} tasks={tasks} sessions={sessions} connections={connections} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} onBusy={changeSendBusy} refresh={()=>refresh(true)} summary={quickSummary} summaryProject={quickSummaryProject} onSummary={(text,sourceProject)=>{setQuickSummary(text);if(sourceProject!==undefined)setQuickSummaryProject(sourceProject);}} onConvert={(summary,sourceProject)=>{ const targetProject=sourceProject === undefined ? projectId : sourceProject === 'local' ? '' : sourceProject; setConversionProject(targetProject); setConversionSource(sourceProject); setConversionSummary(summary); createKey.current=null; setDialog('conversion'); }} /></>}
+      {view === 'quick' && <QuickConversation workspace standalone={<button type="button" disabled={busy} onClick={()=>setDialog('standalone')}>{standaloneConversationMessages[language].entry}</button>} language={language} connected={status === 'connected'} busy={busy||sendBusy||messageRecoveryUnavailable} tasks={tasks} sessions={sessions} connections={connections} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} onBusy={changeSendBusy} refresh={()=>refresh(true)} summary={quickSummary} summaryProject={quickSummaryProject} onSummary={(text,sourceProject)=>{setQuickSummary(text);if(sourceProject!==undefined)setQuickSummaryProject(sourceProject);}} onConvert={(summary,sourceProject)=>{ const targetProject=sourceProject === undefined ? projectId : sourceProject === 'local' ? '' : sourceProject; setConversionProject(targetProject); setConversionSource(sourceProject); setConversionSummary(summary); createKey.current=null; setDialog('conversion'); }} />}
     </div></div>
     {showingCanvas && status === 'connected' && (!selected || tab === 'conversation' && (canCompose || !!goal && needsRecovery)) && <div className="composer-wrap">
       <form className="composer" data-testid="goal-composer" onSubmit={selected ? sendTaskMessage : createTask}>
         <div className="composer-entry">
-        {workspacePreview && <span className="workspace-composer-mark"><Icon name={selected ? 'chat' : 'plus'} /></span>}
+        <span className="workspace-composer-mark"><Icon name={selected ? 'chat' : 'plus'} /></span>
         <label className="sr-only" htmlFor="goal">{selected ? c.message : t.goal}</label>
         <textarea ref={composer} data-testid="goal-input" id="goal" disabled={busy || sendBusy || (!!selected && !canCompose)} value={goal} maxLength={selected ? 16384 : 8192}
           onChange={event => { setGoal(event.target.value); createKey.current = null; }}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
-          placeholder={selected ? c.messagePlaceholder : workspacePreview ? zh ? '输入任务目标…' : 'Enter a task goal…' : c.goalPlaceholder} required rows={2} />
+          placeholder={selected ? c.messagePlaceholder : zh ? '输入任务目标…' : 'Enter a task goal…'} required rows={2} />
         </div>
         <div className="composer-controls">
           {!selected && <label className="composer-project"><Icon name="folder" /><span className="sr-only">{t.project}</span>
             <select disabled={busy} value={projectId} onChange={event => { setProjectId(event.target.value); createKey.current = null; }}>
-              <option value="">{workspacePreview ? zh ? '未分配项目' : 'No project assigned' : t.localDrafts}</option>
+              <option value="">{zh ? '未分配项目' : 'No project assigned'}</option>
               {projects.map(project => <option key={project.id} value={project.id} disabled={project.archived}>{project.name}{project.archived ? ` (${t.archived})` : ''}</option>)}
             </select>
           </label>}
           {selected && <span className="sr-only">{selectedConnection?.name}</span>}
           <button type="submit" className="send-button primary" aria-label={composerAction} title={`${composerAction} (Enter)`}
-            disabled={busy || sendBusy || !goal.trim() || (!!selected && !canCompose) || (!selected && !!projectById.get(projectId)?.archived)}>{workspacePreview && composerAction}<Icon name="send" /></button>
+            disabled={busy || sendBusy || !goal.trim() || (!!selected && !canCompose) || (!selected && !!projectById.get(projectId)?.archived)}>{composerAction}<Icon name="send" /></button>
         </div>
       </form>
     </div>}
     </main>
-    {dialog && <ContextDialog title={dialogTitle} closeLabel={c.close} onClose={closeDialog} wide={dialog === 'execution' || !workspacePreview && (dialog === 'projects' || dialog === 'standalone')}>
+    {dialog && <ContextDialog title={dialogTitle} closeLabel={c.close} onClose={closeDialog} wide={dialog === 'execution'}>
       {dialog === 'specification' && <WorkspaceSpecification language={language} />}
       {dialog === 'projects' && <>
-        {workspacePreview && <div className="workspace-project-controls">
-          <label>{t.projects}<select data-dialog-autofocus value={projectId} onChange={event => { setProjectId(event.target.value); createKey.current = null; }}>
+        <div className="workspace-project-controls">
+          <div><label htmlFor="workspace-project">{t.projects}</label><select id="workspace-project" data-dialog-autofocus value={projectId} onChange={event => { setProjectId(event.target.value); createKey.current = null; }}>
             <option value="">{c.allProjects}</option>
             {projects.filter(project => !project.archived || project.id === projectId).map(project =>
               <option key={project.id} value={project.id} disabled={project.archived}>{project.name}</option>)}
-          </select></label>
-          <label>{c.filters}<select value={filter} onChange={event => setFilter(event.target.value as Filter)}>
+          </select></div>
+          <div><label htmlFor="workspace-task-status">{c.filters}</label><select id="workspace-task-status" value={filter} onChange={event => setFilter(event.target.value as Filter)}>
             {(['all', 'active', 'attention', 'drafts', 'done'] as const).map(item => <option value={item} key={item}>{c[item]}</option>)}
-          </select></label>
-        </div>}
+          </select></div>
+        </div>
         <Projects projects={projects} selectedId={projectId} onSelect={id => { setProjectId(id); createKey.current = null; }} refresh={refresh} connected={status === 'connected'} language={language} />
       </>}
       {dialog === 'standalone' && <StandaloneConversations language={language} connected={status==='connected'} onBusy={setBusy} onConvert={(summary,sourceProject)=>{setConversionProject(sourceProject==='local'?'':sourceProject);setConversionSource(sourceProject);setConversionSummary(summary);createKey.current=null;setDialog('conversion');}} />}
       {dialog === 'execution' && (taskIntent?.action==='workspace'&&!intentTask?<p>{taskActionsMessages[language].missing}</p>:<ManagedSessions fixedTaskContext={taskIntent?.action === 'workspace' && !!intentTask?.project_id && intentTask.project_id !== 'local'} sharedSendBusy={sendBusy||messageRecoveryUnavailable} onSendBusyChange={changeSendBusy} uncertainSessions={uncertainSessions} onUncertain={id=>setUncertainSessions(current=>new Set([...current,id]))} key={taskIntent?.action==='workspace'?taskIntent.taskId:'execution'} initialTaskId={taskIntent?.action==='workspace'?intentTask?.id:selected?.id} language={language} connected={status === 'connected'} projects={projects} tasks={taskIntent?.action==='workspace'&&intentTask?[intentTask]:tasks} projectId={taskIntent?.action==='workspace'?intentTask?.project_id??'':selected?.project_id ?? projectId} onProjectChange={id => { setProjectId(id); createKey.current = null; }} refreshTasks={refresh} />)}
-      {dialog === 'settings' && settingsContent}
       {dialog === 'search' && <>
         <label className="sr-only" htmlFor="task-search">{c.searchTasks}</label>
         <input id="task-search" value={query} onChange={event => setQuery(event.target.value)} placeholder={c.searchPlaceholder} data-dialog-autofocus onKeyDown={event => {
@@ -823,7 +782,7 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
           <button onClick={() => openTask(task.id)} title={task.goal}><span>{task.goal}</span><small>{projectName(task.project_id)}</small><span className="task-state">{stateText(observedState(task))}</span></button>
         </li>)}</ul> : <p>{c.noMatches}</p>}
       </>}
-      {dialog === 'conversion' && <>{error && <div className="error" role="alert"><strong>{t.error}</strong><p>{error}</p></div>}<label htmlFor="conversion-summary">{c.summary}</label><textarea id="conversion-summary" data-dialog-autofocus={workspacePreview || undefined} rows={5} value={conversionSummary} maxLength={8192} onChange={event => { setConversionSummary(event.target.value); createKey.current = null; }} /><label>{t.project}<select value={conversionProject ?? ''} onChange={event => { setConversionProject(event.target.value); createKey.current = null; }}>
+      {dialog === 'conversion' && <>{error && <div className="error" role="alert"><strong>{t.error}</strong><p>{error}</p></div>}<label htmlFor="conversion-summary">{c.summary}</label><textarea id="conversion-summary" data-dialog-autofocus rows={5} value={conversionSummary} maxLength={8192} onChange={event => { setConversionSummary(event.target.value); createKey.current = null; }} /><label>{t.project}<select value={conversionProject ?? ''} onChange={event => { setConversionProject(event.target.value); createKey.current = null; }}>
         <option value="">{t.localDrafts}</option>{projects.filter(project => !project.archived || project.id === conversionProject).map(project => <option key={project.id} value={project.id} disabled={project.archived}>{project.name}</option>)}
       </select></label>
       {conversionSource !== undefined && (conversionSource === 'local' ? '' : conversionSource) !== conversionProject &&
@@ -831,12 +790,14 @@ export function App({ workspacePreview = false, onSwitchWorkspace }: {
       <button className="primary" disabled={busy || status !== 'connected' || !conversionSummary.trim() || !!projectById.get(conversionProject ?? '')?.archived} onClick={() => void createTask(undefined, conversionSummary, conversionProject)}>{c.createDraft}</button></>}
     </ContextDialog>}
   </div>
-  {workspacePreview && <WorkspaceDock panel={panel} labels={{ capabilities: t.capabilities, history: t.history, settings: previewCopy.settings }}
-    navigationLabel={previewCopy.tools} closeLabel={c.close} connection={connectionStatus}
+  <WorkspaceDock panel={panel} labels={{ capabilities: t.capabilities, history: t.history, settings: workspaceCopy.settings }}
+    navigationLabel={workspaceCopy.tools} closeLabel={c.close} connection={connectionStatus}
     categories={panel === 'capabilities' ? capabilityNav : panel === 'history' ? historyNav : settingsNav}
-    opener={panelOpener} onToggle={toggleWorkspacePanel} onClose={() => setWorkspacePanel(null)}>
-    {panel === 'capabilities' ? capabilityContent : panel === 'history' ? historyContent : settingsContent}
-  </WorkspaceDock>}
+    opener={panelOpener} onToggle={toggleWorkspacePanel} onClose={closeWorkspacePanel}>
+    {(panel === 'capabilities' || returnToCapabilities) && <div hidden={panel !== 'capabilities'}>{capabilityContent}</div>}
+    {panel === 'history' && historyContent}
+    {panel === 'settings' && settingsContent}
+  </WorkspaceDock>
   </>;
 }
 const eventLabels: Record<string, [string, string]> = {
@@ -864,17 +825,12 @@ const capabilityEventLabels: Record<string, [string, string]> = {
 };
 const capabilityKinds = /^(connection|mcp_diagnostic)\./;
 
-function EventList({ events, empty, language, taskName, focusedEventId, focusRequest = 0, filterable = false, capabilityEvents, connectionName, workspaceFilter }: {
+function EventList({ events, empty, language, taskName, focusedEventId, focusRequest = 0, capabilityEvents, connectionName, filter = 'all' }: {
   events: JournalEvent[]; empty: string; language: Language; taskName: (id: string) => string | undefined;
-  focusedEventId?: string; focusRequest?: number; filterable?: boolean;
-  capabilityEvents?: boolean; connectionName?: (id: string) => string | undefined; workspaceFilter?: JournalFilter;
+  focusedEventId?: string; focusRequest?: number;
+  capabilityEvents?: boolean; connectionName?: (id: string) => string | undefined; filter?: JournalFilter;
 }) {
   const list = useRef<HTMLUListElement>(null);
-  const [localFilter, setFilter] = useState<JournalFilter>('all');
-  const filter = workspaceFilter ?? localFilter;
-  useEffect(() => {
-    if (focusedEventId) setFilter('all');
-  }, [focusedEventId, focusRequest]);
   const lastFocusRequest = useRef<number>(0);
   useEffect(() => {
     if (!focusedEventId || lastFocusRequest.current === focusRequest) return;
@@ -899,10 +855,6 @@ function EventList({ events, empty, language, taskName, focusedEventId, focusReq
   }
   const labels = canvasMessages[language].journalFilters;
   return <section className="events">
-    {filterable && events.length > 0 && <label>{labels.label} <select value={filter} onChange={event => setFilter(event.target.value as typeof filter)}>
-      {(['all', 'tasks', 'messages', 'approvals'] as const).map(kind => <option key={kind} value={kind}>{labels[kind]}</option>)}
-      {capabilityEvents && <option value="capabilities">{messages[language].capabilities}</option>}
-    </select></label>}
     {groups.length ? <ul ref={list} className="journal-list">{groups.reverse().map(group => {
     const event = group.at(-1)!;
     const label = (eventLabels[event.kind] ?? (capabilityEvents ? capabilityEventLabels[event.kind] : undefined))?.[zh ? 1 : 0] ?? (zh ? '已记录事件' : 'Recorded event');

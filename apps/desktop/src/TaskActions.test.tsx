@@ -1,4 +1,4 @@
-import { act,fireEvent,render,screen,waitFor } from '@testing-library/react';
+import { act,fireEvent,render,screen,waitFor,within } from '@testing-library/react';
 import { beforeEach,expect,it,vi } from 'vitest';
 import { useState } from 'react';
 import { App } from './App';
@@ -65,7 +65,7 @@ it('passes a failed goal send to execution settings without clearing the unknown
 });
 it('late successful goal send does not clear another task composer draft',async()=>{
  let resolve!:(value:ManagedSession)=>void;vi.mocked(sessionApi.sessionsSend).mockImplementation(()=>new Promise(r=>resolve=r));await open();fireEvent.click(screen.getByRole('button',{name:'Send task goal'}));await waitFor(()=>expect(sessionApi.sessionsSend).toHaveBeenCalledTimes(1));vi.mocked(sessionApi.sessionsList).mockResolvedValue([session, {...session, id:'second-session', task_id:other.id}]);
- fireEvent.click(screen.getByRole('button',{name:'Refresh'}));
+ fireEvent.click(within(screen.getByRole('navigation',{name:'Workspace tools'})).getByRole('button',{name:'History'}));fireEvent.click(screen.getByRole('button',{name:'Close'}));
  await switchTo(other);
  fireEvent.change(await screen.findByLabelText('Task message'),{target:{value:'Other task draft'}});await act(async()=>resolve({...session,revision:3,state:'running'}));expect(screen.getByLabelText('Task message')).toHaveValue('Other task draft');
 });
@@ -83,7 +83,7 @@ it('requires a new click after leaving and returning to the same task during a p
 it('keeps a pending managed send locked after dialog close, including Quick chat, then binds late unknown to its source',async()=>{
  let reject!:(reason:unknown)=>void;vi.mocked(sessionApi.sessionsSend).mockImplementation(()=>new Promise((_,r)=>reject=r));await open();fireEvent.click(screen.getByRole('button',{name:'Workspace and authorization'}));fireEvent.click(screen.getByRole('button',{name:'Managed send'}));fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(screen.getByRole('button',{name:'Send task goal'})).toBeDisabled();expect(screen.getByRole('button',{name:'Workspace and authorization'})).toBeEnabled();
  fireEvent.click(screen.getByRole('button',{name:'Quick chat'}));fireEvent.change(screen.getByLabelText('Existing task conversation'),{target:{value:session.id}});fireEvent.change(screen.getByLabelText('Message'),{target:{value:'Would duplicate'}});await waitFor(()=>expect(sessionApi.sessionsGet).toHaveBeenCalled());expect(screen.getByRole('button',{name:'Send to existing session'})).toBeDisabled();
- await act(async()=>reject(new DaemonError('OUTCOME_UNKNOWN','unknown','unknown')));fireEvent.click(screen.getByRole('button',{name:'Tasks'}));fireEvent.click(await screen.findByRole('button',{name:`Open task: ${task.goal}`}));showActions();expect(screen.getByRole('button',{name:'Send task goal'})).toBeDisabled();expect(sessionApi.sessionsSend).toHaveBeenCalledTimes(1);
+ await act(async()=>reject(new DaemonError('OUTCOME_UNKNOWN','unknown','unknown')));fireEvent.click(screen.getByRole('button',{name:'Task workspace'}));fireEvent.click(await screen.findByRole('button',{name:`Open task: ${task.goal}`}));showActions();expect(screen.getByRole('button',{name:'Send task goal'})).toBeDisabled();expect(sessionApi.sessionsSend).toHaveBeenCalledTimes(1);
 });
 it('passes an App pending send lock into newly opened execution settings without blocking navigation or stop',async()=>{
  let resolve!:(value:ManagedSession)=>void;vi.mocked(sessionApi.sessionsSend).mockImplementation(()=>new Promise(r=>resolve=r));await open();fireEvent.click(screen.getByRole('button',{name:'Send task goal'}));await waitFor(()=>expect(sessionApi.sessionsSend).toHaveBeenCalledTimes(1));fireEvent.click(screen.getByRole('button',{name:'Workspace and authorization'}));expect(screen.getByRole('button',{name:'Managed send'})).toBeDisabled();expect(screen.getByRole('button',{name:'Managed stop'})).toBeEnabled();

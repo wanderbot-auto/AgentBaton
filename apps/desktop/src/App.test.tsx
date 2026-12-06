@@ -129,7 +129,7 @@ describe('Task workspace using mocked Tauri transport', () => {
     await user.click(goal);
     await user.paste(task.goal);
     expect(goal).toHaveValue(task.goal);
-    await user.click(screen.getByRole('button', { name: 'Create task' }));
+    await user.click(screen.getByRole('button', { name: 'Create draft' }));
     await waitFor(() => expect(api.create).toHaveBeenCalledWith(task.goal, expect.any(String), project.id));
   });
   it('shows a disconnected error and never inserts demonstration tasks', async () => {
@@ -139,7 +139,7 @@ describe('Task workspace using mocked Tauri transport', () => {
     expect(screen.getByText('AUTH_REQUIRED')).not.toBeVisible();
     await userEvent.click(screen.getByText('Connection evidence'));
     expect(screen.getByText('AUTH_REQUIRED')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Create task' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create draft' })).toBeNull();
     expect(screen.queryByText('No tasks yet.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Retry connection' })).toBeEnabled();
   });
@@ -150,7 +150,7 @@ describe('Task workspace using mocked Tauri transport', () => {
     await screen.findByText('Local daemon connected');
     await user.type(screen.getByLabelText('Task goal'), task.goal);
     vi.mocked(api.snapshot).mockResolvedValue({ tasks: [task], sequence: 1, api_version:1,database_schema_version:17 });
-    await user.click(screen.getByRole('button', { name: 'Create task' }));
+    await user.click(screen.getByRole('button', { name: 'Create draft' }));
     await waitFor(() => expect(api.create).toHaveBeenCalledWith(task.goal, expect.any(String)));
     expect(await screen.findByRole('heading', { name: task.goal })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Configure execution' })).toBeVisible();
@@ -170,9 +170,9 @@ describe('Task workspace using mocked Tauri transport', () => {
     render(<App />);
     await screen.findByText('Local daemon connected');
     await user.type(screen.getByLabelText('Task goal'), 'Do not duplicate this task');
-    await user.click(screen.getByRole('button', { name: 'Create task' }));
+    await user.click(screen.getByRole('button', { name: 'Create draft' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Refresh the task before retrying');
-    await user.click(screen.getByRole('button', { name: 'Create task' }));
+    await user.click(screen.getByRole('button', { name: 'Create draft' }));
     const calls = vi.mocked(api.create).mock.calls;
     expect(calls).toHaveLength(2);
     expect(calls[0][1]).toEqual(calls[1][1]);
@@ -182,7 +182,7 @@ describe('Task workspace using mocked Tauri transport', () => {
     vi.mocked(api.snapshot).mockResolvedValue({ tasks: [{ ...task, state: 'provider_extension' }], sequence: 1, api_version:1,database_schema_version:17 });
     render(<App />);
     expect(await screen.findByText('Unknown status')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Configuration' }));
     fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'zh' } });
     await user.click(screen.getByRole('button', { name: '关闭' }));
     expect(screen.getByRole('navigation', { name: '主导航' })).toBeVisible();
@@ -211,13 +211,15 @@ describe('Task workspace using mocked Tauri transport', () => {
     render(<App />);
     await screen.findByText('Local daemon connected');
     await user.click(screen.getByRole('button', { name: 'History' }));
-    const filter = screen.getByRole('combobox', { name: 'Event type' });
-    await user.selectOptions(filter, 'messages');
+    const categories = within(screen.getByRole('group', { name: 'Event type' }));
+    await screen.findByText('Agent activity');
+    const reads = vi.mocked(api.events).mock.calls.length;
+    await user.click(categories.getByRole('button', { name: 'Conversations' }));
     expect(screen.getByText('Agent activity')).toBeVisible();
     expect(screen.queryByText('Task created')).toBeNull();
-    await user.selectOptions(filter, 'all');
+    await user.click(categories.getByRole('button', { name: 'All events' }));
     expect(screen.getByText('Task created')).toBeVisible();
-    expect(api.events).toHaveBeenCalledTimes(1);
+    expect(api.events).toHaveBeenCalledTimes(reads);
   });
   it('opens the newest event window beyond 100 events and explicitly pages older history', async () => {
     const user = userEvent.setup();
@@ -293,7 +295,7 @@ it('bounds accumulated history by bytes and explains that records remain in the 
   expect(screen.getByText(/8 MiB budget/)).toHaveTextContent('Other events remain in the local journal');
   expect(screen.queryByText('large.400')).not.toBeInTheDocument();
   expect(screen.queryByText('large.500')).not.toBeInTheDocument();
-  expect(api.events).toHaveBeenNthCalledWith(3, 200);
+  expect(api.events).toHaveBeenLastCalledWith(200);
 }, 10_000);
 
 it('labels byte-limited backend pages without claiming complete displayed history', async () => {

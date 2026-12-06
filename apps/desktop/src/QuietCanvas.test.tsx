@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -30,17 +30,17 @@ describe('Quiet Canvas product UI with mocked transport', () => {
   it('includes a closed details summary at the dialog focus boundary and excludes its hidden content', async () => {
     const user = userEvent.setup(); render(<App />);
     await screen.findAllByTestId('task-card');
-    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    const projects = screen.getByRole('button', { name: 'Projects & workspaces' });
+    await user.click(projects);
     const close = screen.getByRole('button', { name: 'Close' });
-    await user.click(screen.getByRole('button', { name: 'Background' }));
-    const background = screen.getByText('Background and login');
-    expect(background.closest('details')).not.toHaveAttribute('open');
-    expect(screen.queryByRole('region', { name: 'Start background work at next login' })).not.toBeInTheDocument();
+    const importProject = screen.getByText('Import project', { selector: 'summary' });
+    expect(importProject.closest('details')).not.toHaveAttribute('open');
+    expect(document.querySelector('#project-path')).not.toHaveFocus();
     close.focus();
-    await user.tab({ shift: true }); expect(background).toHaveFocus();
+    await user.tab({ shift: true }); expect(importProject).toHaveFocus();
     await user.tab(); expect(close).toHaveFocus();
     await user.keyboard('{Escape}');
-    expect(screen.getByRole('button', { name: 'Settings' })).toHaveFocus();
+    expect(projects).toHaveFocus();
   });
 
   it('renders unknown prototype-named states as data without interpreting inherited object properties', async () => {
@@ -54,7 +54,9 @@ describe('Quiet Canvas product UI with mocked transport', () => {
     const user = userEvent.setup(); render(<App />);
     expect(await screen.findAllByTestId('task-card')).toHaveLength(2);
     expect(screen.queryByTestId('task-thread')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Projects & workspaces' }));
+    await user.selectOptions(screen.getByLabelText('Task status filters'), 'drafts');
+    await user.keyboard('{Escape}');
     expect(screen.getAllByTestId('task-card')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: `Open task: ${running.goal}` })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: `Open task: ${draft.goal}` }));
@@ -167,7 +169,8 @@ describe('Quiet Canvas product UI with mocked transport', () => {
     expect(screen.getByLabelText('Task message')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     vi.mocked(sessionApi.sessionsList).mockResolvedValue([{ ...session, state: 'running', revision: 3 }]);
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Workspace tools' })).getByRole('button', { name: 'History' }));
+    await user.keyboard('{Escape}');
     expect(await screen.findByText('The last turn has no confirmed result. Check its recorded state before sending again.')).toBeVisible();
     expect(screen.getByLabelText('Task message')).toHaveValue('Do not replay this text');
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();

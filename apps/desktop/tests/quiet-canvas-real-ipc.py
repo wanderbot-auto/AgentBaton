@@ -22,7 +22,7 @@ import threading
 import time
 import uuid
 from functools import partial
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 def disclosure(container, label):
@@ -161,7 +161,7 @@ def main():
                 task_ids = []
                 for goal in goals:
                     page.get_by_test_id('goal-input').fill(goal)
-                    page.get_by_role('button', name='创建任务', exact=True).click()
+                    page.get_by_role('button', name='创建草稿', exact=True).click()
                     thread_view = page.get_by_test_id('task-thread')
                     thread_view.wait_for()
                     task_ids.append(thread_view.get_attribute('data-task-id'))
@@ -187,55 +187,68 @@ def main():
                 assert page.get_by_role('heading', name='仅将此审核摘要保存为任务').is_visible()
                 page.get_by_role('button', name='返回任务', exact=True).click()
                 passed('reviewed quick-context summary converts to actual draft, standalone model send unavailable')
-                filters = page.get_by_label('任务状态筛选', exact=True)
-                filters.get_by_role('button', name='进行中', exact=True).click()
-                assert page.get_by_test_id('task-card').count() == 0
-                filters.get_by_role('button', name='全部', exact=True).click()
-                assert page.get_by_test_id('task-card').count() == 6
+                for state, count in [('active', 0), ('all', 6)]:
+                    page.get_by_role('button', name='项目与工作区', exact=True).click()
+                    projects = page.get_by_role('dialog', name='项目与工作区', exact=True)
+                    projects.get_by_label('任务状态筛选', exact=True).select_option(state)
+                    projects.get_by_role('button', name='关闭', exact=True).click()
+                    expect(page.get_by_test_id('task-card')).to_have_count(count)
                 passed('truthful recorded-state filtering')
                 page.get_by_test_id('goal-input').fill('任' * 6000)
-                page.get_by_role('button', name='创建任务', exact=True).click()
+                page.get_by_role('button', name='创建草稿', exact=True).click()
                 page.get_by_role('alert').wait_for()
                 assert any(item['error'] == 'INVALID_REQUEST' for item in report['requests'])
                 assert len(ipc('system.snapshot', {})['result']['tasks']) == 6
                 page.get_by_test_id('goal-input').fill('')
-                page.get_by_role('button', name='刷新', exact=True).click()
-                page.get_by_text('本地后台已连接', exact=True).wait_for()
+                page.get_by_role('navigation', name='工作区工具').get_by_role('button', name='历史', exact=True).click()
+                history = page.get_by_role('dialog', name='历史', exact=True)
+                expect(history.get_by_role('button', name='刷新', exact=True)).to_be_enabled()
+                history.get_by_role('button', name='关闭', exact=True).click()
+                expect(page.get_by_role('alert')).to_have_count(0)
                 passed('real core rejects oversized UTF-8 goal without inserting a task')
                 for width, height in [(1488, 981), (1440, 900), (1024, 768), (390, 844)]:
                     page.set_viewport_size({'width': width, 'height': height})
                     page.wait_for_timeout(50)
-                    layout = page.evaluate("""()=>{const grid=document.querySelector('.task-grid');return{columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,overflow:document.documentElement.scrollWidth>innerWidth,sidebar:document.querySelector('.sidebar').getBoundingClientRect().width,fonts:[...new Set([...document.querySelectorAll('body *')].filter(e=>e.getClientRects().length&&e.textContent.trim()&&!e.children.length).map(e=>getComputedStyle(e).fontSize))],weights:[...new Set([...document.querySelectorAll('body *')].filter(e=>e.getClientRects().length&&e.textContent.trim()&&!e.children.length).map(e=>Number(getComputedStyle(e).fontWeight)))]}}""")
-                    assert layout['columns'] == (1 if width < 760 else 2), layout
-                    assert not layout['overflow'], layout
-                    assert set(layout['fonts']) <= {'14px', '18px', '24px'}, layout
-                    assert all(weight <= 600 for weight in layout['weights']), layout
-                    if width == 1024:
-                        assert layout['sidebar'] == 64, layout
-                        assert page.get_by_role('button', name='新任务', exact=True).is_visible()
-                        assert page.get_by_role('button', name='搜索', exact=True).is_visible()
-                        preferences = page.get_by_role('button', name='设置', exact=True)
-                        assert preferences.is_visible()
+                    layout = page.evaluate("""() => {
+                        const grid = document.querySelector('.task-grid');
+                        const dock = document.querySelector('.workspace-dock').getBoundingClientRect();
+                        const header = document.querySelector('.appbar').getBoundingClientRect();
+                        const leaves = [...document.querySelectorAll('body *')].filter(e => e.getClientRects().length && e.textContent.trim() && !e.children.length);
+                        return {
+                            columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+                            overflow: document.documentElement.scrollWidth > innerWidth,
+                            hasSidebar: !!document.querySelector('.sidebar'),
+                            headerTop: header.top, dockBottom: dock.bottom, height: innerHeight,
+                            palette: getComputedStyle(document.documentElement).colorScheme,
+                            fonts: [...new Set(leaves.map(e => getComputedStyle(e).fontSize))],
+                            weights: [...new Set(leaves.map(e => Number(getComputedStyle(e).fontWeight)))],
+                            brandWeight: Number(getComputedStyle(document.querySelector('.brand')).fontWeight),
+                            titleWeight: Number(getComputedStyle(grid.querySelector('h2')).fontWeight)
+                        };
+                    }""")
+                    assert layout['columns'] == (2 if width == 390 else 6), layout
+                    assert not layout['overflow'] and not layout['hasSidebar'], layout
+                    assert layout['headerTop'] == 0 and layout['dockBottom'] == layout['height'], layout
+                    assert layout['palette'] == 'dark', layout
+                    assert set(layout['fonts']) <= {'12px', '14px', '16px', '20px', '24px', '28px'}, layout
+                    assert set(layout['weights']) <= {400, 500, 600, 650, 700}, layout
+                    assert layout['brandWeight'] == 700 and layout['titleWeight'] == 600, layout
+                    if width in (1024, 390):
+                        search = page.get_by_role('button', name='搜索', exact=True)
+                        workspace = page.get_by_role('button', name='任务工作区', exact=True)
+                        for control in (search, workspace):
+                            expect(control).to_be_visible()
+                            if width == 390:
+                                bounds = control.bounding_box()
+                                assert bounds['width'] >= 44 and bounds['height'] >= 44, bounds
+                        preferences = page.get_by_role('button', name='配置', exact=True)
                         preferences.click()
-                        assert page.get_by_role('dialog', name='设置').get_by_role('combobox', name='语言', exact=True).is_visible()
+                        sheet = page.get_by_role('dialog', name='配置', exact=True)
+                        expect(sheet.get_by_role('combobox', name='语言', exact=True)).to_be_visible()
+                        expect(sheet.get_by_text('One Half Dark', exact=True)).to_be_visible()
                         page.keyboard.press('Escape')
-                        assert preferences.evaluate('(e)=>e===document.activeElement')
-                        passed('collapsed rail controls retain accessible localized names')
-                    if width == 390:
-                        toggle = page.get_by_role('button', name='切换导航', exact=True)
-                        bounds = toggle.bounding_box()
-                        assert bounds['width'] >= 44 and bounds['height'] >= 44, bounds
-                        toggle.click()
-                        assert page.get_by_role('button', name='新任务', exact=True).is_visible()
-                        assert page.get_by_role('button', name='搜索', exact=True).is_visible()
-                        preferences = page.get_by_role('button', name='设置', exact=True)
-                        assert preferences.is_visible()
-                        preferences.click()
-                        assert page.get_by_role('dialog', name='设置').get_by_role('combobox', name='语言', exact=True).is_visible()
-                        page.keyboard.press('Escape')
-                        assert preferences.evaluate('(e)=>e===document.activeElement')
-                        toggle.click()
-                        passed('mobile navigation exposes named controls and44px toggle target')
+                        expect(preferences).to_be_focused()
+                        passed('workspace navigation, configuration and localized focus restore', width=width)
                     screenshot = output / f'home-{width}x{height}.png'
                     page.screenshot(path=str(screenshot))
                     report['screenshots'].append(str(screenshot))
@@ -371,37 +384,36 @@ def main():
                 page.get_by_role('dialog', name='搜索任务').wait_for()
                 page.keyboard.press('Escape')
                 passed('keyboard command search, Escape and focus restore')
-                page.get_by_role('button', name='设置', exact=True).click()
-                settings = page.get_by_role('dialog', name='设置', exact=True)
-                close = settings.get_by_role('button', name='关闭', exact=True)
+                preferences = page.get_by_role('button', name='配置', exact=True)
+                preferences.click()
+                settings = page.get_by_role('dialog', name='配置', exact=True)
+                expect(settings.get_by_role('button', name='关闭', exact=True)).to_be_focused()
                 general = settings.get_by_role('button', name='常规', exact=True)
                 background = settings.get_by_role('button', name='后台', exact=True)
-                language = settings.get_by_role('combobox', name='语言', exact=True)
-                assert general.get_attribute('aria-pressed') == 'true'
-                assert close.evaluate('(e)=>e===document.activeElement')
-                page.keyboard.press('Shift+Tab')
-                assert language.evaluate('(e)=>e===document.activeElement')
+                expect(general).to_have_attribute('aria-pressed', 'true')
                 page.keyboard.press('Tab')
-                assert close.evaluate('(e)=>e===document.activeElement')
+                expect(general).to_be_focused()
                 page.keyboard.press('Tab')
-                assert general.evaluate('(e)=>e===document.activeElement')
-                page.keyboard.press('Tab')
-                assert background.evaluate('(e)=>e===document.activeElement')
+                expect(background).to_be_focused()
                 page.keyboard.press('Enter')
                 background_summary = disclosure(settings, '后台与登录启动')
-                background_summary.wait_for()
-                assert background_summary.evaluate('(e)=>e.parentElement.tagName==="DETAILS" && e.parentElement.open===false')
-                assert settings.get_by_role('region', name='下次登录时启动后台', exact=True).count() == 0
+                expect(background_summary).to_be_visible()
+                assert background_summary.evaluate('(e)=>!e.parentElement.open')
+                expect(settings.get_by_role('region', name='下次登录时启动后台', exact=True)).to_have_count(0)
+                page.keyboard.press('Escape')
+                expect(preferences).to_be_focused()
+                passed('dock configuration supports keyboard navigation, closed details and focus return')
+                page.get_by_role('button', name='项目与工作区', exact=True).click()
+                projects = page.get_by_role('dialog', name='项目与工作区', exact=True)
+                close = projects.get_by_role('button', name='关闭', exact=True)
                 close.focus()
                 page.keyboard.press('Shift+Tab')
-                assert background_summary.evaluate('(e)=>e===document.activeElement')
+                last_control = projects.locator(':focus')
+                assert last_control.evaluate('(e)=>!e.closest("details:not([open])") || e.tagName==="SUMMARY"')
                 page.keyboard.press('Tab')
-                assert close.evaluate('(e)=>e===document.activeElement')
-                assert background_summary.evaluate('(e)=>e.parentElement.open===false')
-                assert settings.get_by_role('region', name='下次登录时启动后台', exact=True).count() == 0
+                expect(close).to_be_focused()
                 page.keyboard.press('Escape')
-                assert page.get_by_role('button', name='设置', exact=True).evaluate('(e)=>e===document.activeElement')
-                passed('actual closed-details summary is included in dialog focus trap')
+                passed('actual projects modal wraps focus without entering closed details')
                 page.get_by_test_id('task-card').first.click()
                 page.get_by_role('button', name='配置执行', exact=True).click()
                 execution = page.get_by_role('dialog', name='执行与授权', exact=True)
@@ -434,13 +446,14 @@ def main():
                 passed('actual never-dispatched draft cancellation is confirmed by core evidence')
                 page.get_by_role('button', name='返回任务', exact=True).click()
                 page.get_by_role('button', name='历史', exact=True).click()
-                assert page.get_by_text('已创建任务', exact=True).count() == 6
-                assert page.get_by_text('已确认停止', exact=True).count() == 1
-                assert page.get_by_text('task.created', exact=True).filter(visible=True).count() == 0
-                page.locator('.journal-list summary').filter(has_text='已创建任务').first.press('Enter')
-                assert page.get_by_text('task.created', exact=True).filter(visible=True).count() == 1
-                page.locator('.journal-list summary').filter(has_text='已确认停止').press('Enter')
-                assert page.get_by_text('task.cancelled', exact=True).filter(visible=True).count() == 1
+                history = page.get_by_role('dialog', name='历史', exact=True)
+                expect(history.get_by_text('已创建任务', exact=True)).to_have_count(6)
+                expect(history.get_by_text('已确认停止', exact=True)).to_have_count(1)
+                assert history.get_by_text('task.created', exact=True).filter(visible=True).count() == 0
+                history.locator('.journal-list summary').filter(has_text='已创建任务').first.press('Enter')
+                expect(history.get_by_text('task.created', exact=True).filter(visible=True)).to_have_count(1)
+                history.locator('.journal-list summary').filter(has_text='已确认停止').press('Enter')
+                expect(history.get_by_text('task.cancelled', exact=True).filter(visible=True)).to_have_count(1)
                 passed('history uses actual journal events')
                 assert not errors, errors
                 passed('no browser runtime errors')

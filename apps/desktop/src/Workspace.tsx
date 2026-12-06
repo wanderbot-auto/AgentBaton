@@ -60,7 +60,7 @@ export function WorkspaceDock({
         </header>
         <div className="workspace-sheet-body workspace-frame">
           <aside className="workspace-rail">{categories}</aside>
-          <div key={panel} className="workspace-sheet-scroll" role="region" aria-labelledby="workspace-sheet-title" tabIndex={0} ref={scrollArea}>{children}</div>
+          <div className="workspace-sheet-scroll" role="region" aria-labelledby="workspace-sheet-title" tabIndex={0} ref={scrollArea}>{children}</div>
         </div>
       </section>
     </>}
