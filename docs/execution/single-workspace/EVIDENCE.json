@@ -1,0 +1,31 @@
+{
+  "base": "cfbecdbb791359a321686f7c60c5c37e38a60486",
+  "product_commit": "4429f8fea47d5160499a0e2f4201d57797cf4207",
+  "host": "Apple Silicon macOS 26.6.1 (25G76)",
+  "frontend": {
+    "test_files": 116,
+    "tests_passed": 1616
+  },
+  "real_ipc_browser": {
+    "checks_passed": 39,
+    "screenshots": 24
+  },
+  "cdp_active_development": {
+    "task_count": 6,
+    "viewport_widths": [
+      1440,
+      1024,
+      900,
+      720,
+      600,
+      390
+    ],
+    "socket_access": "read-only through local test adapter"
+  },
+  "local_evidence_sha256": {
+    "actual-vite-cdp.json": "eec2ab82ba77a8733d768b0aafd0eef18d54458a44c063cd2412b8bfd75d1433",
+    "live-dev-1440.png": "167e141510f69d76ab8203d519113a3e775e9837737998a81a04b35ff6b7faef",
+    "live-dev-390.png": "060cc55c4e49a8794f595c69d99833b0c71c09a02a611617fb905a6557db73d3",
+    "quiet-canvas/evidence.json": "4833a740b997cbd9fa262862464c6ffbdcbdaa0f2722729c44da0985607b42a6"
+  }
+}
