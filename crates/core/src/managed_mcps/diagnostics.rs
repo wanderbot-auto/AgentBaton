@@ -2019,13 +2019,22 @@ for line in sys.stdin:
         let (fixture, request) = diagnostic_fixture();
         let runtime = &fixture.runtime;
         drop(fixture.store);
-        fs::rename(&fixture.path, runtime.join("baton.sqlite3")).unwrap();
+        let database = runtime.join("baton.sqlite3");
+        fs::rename(&fixture.path, &database).unwrap();
+        fs::set_permissions(&database, fs::Permissions::from_mode(0o600)).unwrap();
         let mut daemon = Daemon::bind(runtime).unwrap();
         let preview = daemon.preview_managed_mcp_diagnostic(&request).unwrap();
         let digest = preview.review_digest().to_owned();
         let approval = preview.confirm_after_owner_dialog(Some(&digest)).unwrap();
         let id = daemon.start_managed_mcp_diagnostic(approval).unwrap();
         assert!(daemon.has_pending_managed_mcp_diagnostic().unwrap());
+        assert_eq!(
+            daemon
+                .cancel_managed_mcp_diagnostic(&Uuid::new_v4().to_string())
+                .unwrap_err()
+                .code,
+            "NOT_FOUND"
+        );
         let work = runtime.join(format!("mcp-diagnostic-{id}/work"));
         let methods = work.join("methods.json");
 
@@ -2073,7 +2082,7 @@ for line in sys.stdin:
             runner.join().unwrap().unwrap();
         });
 
-        let store = Store::open(&runtime.join("baton.sqlite3")).unwrap();
+        let store = Store::open(&database).unwrap();
         assert!(store
             .get_managed_mcp_diagnostic(&id)
             .unwrap()
