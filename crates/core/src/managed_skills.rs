@@ -354,13 +354,14 @@ fn recent_materialization(
     let Some(skill) = &profile.managed_skill else {
         return Ok(None);
     };
-    // This is an opt-in lookup. Bound the history read and avoid inspecting other
-    // connections or expanding a task plan from live source files.
+    // Bound the input rowids before joining because the sessions table has no
+    // connection index. Decode only matching records from within this recent slice.
     let mut query = db
         .prepare(
             "SELECT s.id,r.attempt_id,s.document,r.document
-             FROM sessions s JOIN session_runtime_snapshots r ON r.session_id=s.id
-             WHERE s.connection_id=?1 AND r.config_revision=?2
+             FROM sessions s CROSS JOIN session_runtime_snapshots r ON r.session_id=s.id
+             WHERE s.rowid IN (SELECT rowid FROM sessions ORDER BY rowid DESC LIMIT 256)
+                 AND s.connection_id=?1 AND r.config_revision=?2
                  AND octet_length(s.document)<=1048576
                  AND octet_length(r.document)<=1048576
              ORDER BY s.rowid DESC LIMIT 16",

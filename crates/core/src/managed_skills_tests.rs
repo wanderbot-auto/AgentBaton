@@ -712,7 +712,7 @@ fn assert_session_materialization(with_mcp: bool) {
         .runtime_materialization
         .is_none());
 
-    let mut stale = binding;
+    let mut stale = binding.clone();
     stale.connection_config_revision = "superseded".into();
     projected.runtime_snapshot = Some(stale.clone());
     f.store
@@ -732,6 +732,48 @@ fn assert_session_materialization(with_mcp: bool) {
         .unwrap()
         .runtime_materialization
         .is_none());
+
+    // Restore the genuine evidence, then place exactly 256 session rows after
+    // it to check that the scan budget applies before matching and decoding.
+    f.store
+        .conn
+        .execute(
+            "UPDATE sessions SET document=?1 WHERE id=?2",
+            params![encode(&stopped).unwrap(), session.id],
+        )
+        .unwrap();
+    f.store.conn.execute(
+        "UPDATE session_runtime_snapshots SET document=?1,config_revision=?2 WHERE session_id=?3",
+        params![encode(&binding).unwrap(), binding.connection_config_revision, session.id],
+    ).unwrap();
+    f.store
+        .conn
+        .execute(
+            "WITH RECURSIVE recent(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM recent WHERE n<256)
+         INSERT INTO sessions (id,task_id,project_id,workspace_id,connection_id,grant_id,
+                               root_grant_id,state,document,idempotency_key,payload)
+         SELECT 'fixture-budget-'||n,task_id,project_id,workspace_id,connection_id,grant_id,
+                root_grant_id,state,document,'fixture-budget-'||n,payload
+         FROM sessions, recent WHERE id=?1",
+            [&session.id],
+        )
+        .unwrap();
+    assert!(f
+        .store
+        .get_managed_skill_profile(&connection.id)
+        .unwrap()
+        .runtime_materialization
+        .is_none());
+    f.store
+        .conn
+        .execute("DELETE FROM sessions WHERE id='fixture-budget-256'", [])
+        .unwrap();
+    assert!(f
+        .store
+        .get_managed_skill_profile(&connection.id)
+        .unwrap()
+        .runtime_materialization
+        .is_some());
 }
 
 #[test]
