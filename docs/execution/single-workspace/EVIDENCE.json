@@ -26,6 +26,20 @@
     "actual-vite-cdp.json": "eec2ab82ba77a8733d768b0aafd0eef18d54458a44c063cd2412b8bfd75d1433",
     "live-dev-1440.png": "167e141510f69d76ab8203d519113a3e775e9837737998a81a04b35ff6b7faef",
     "live-dev-390.png": "060cc55c4e49a8794f595c69d99833b0c71c09a02a611617fb905a6557db73d3",
-    "quiet-canvas/evidence.json": "4833a740b997cbd9fa262862464c6ffbdcbdaa0f2722729c44da0985607b42a6"
+    "quiet-canvas/evidence.json": "4833a740b997cbd9fa262862464c6ffbdcbdaa0f2722729c44da0985607b42a6",
+    "native/native-smoke.json": "9bcebc324eabf3d8e723bbd62f13f82317a623e1a314c9b801b2caf659019803",
+    "native/native-runner.json": "420778039d52fa4b7d743caaa832b6d26957a1b5578e61c7c8345fb65130a2b0",
+    "native/background/manifest.json": "3550c35abcc8a2b521582003c366029632215ccf8f0fbb787ac2db5771684652"
+  },
+  "native": {
+    "tested_commit": "123185fa934be5c8139557763a85f027ca331b97",
+    "architecture": "aarch64",
+    "webview_and_persistence": "passed",
+    "background_configuration_cases": [
+      "normal",
+      "race",
+      "conflict"
+    ],
+    "native_fixture_worker_status": "passed"
   }
 }
