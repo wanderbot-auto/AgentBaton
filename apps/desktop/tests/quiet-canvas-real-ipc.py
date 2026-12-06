@@ -33,7 +33,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--batond', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--chromium', help='Explicit local Chromium, otherwise the pinned Playwright browser')
+    browser_source = parser.add_mutually_exclusive_group()
+    browser_source.add_argument('--chromium', help='Explicit local Chromium, otherwise the pinned Playwright browser')
+    browser_source.add_argument('--cdp-url', help='Connect to an existing Chromium over the Chrome DevTools Protocol')
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -144,7 +146,10 @@ def main():
             thread.start()
             url = f'http://127.0.0.1:{server.server_port}'
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(executable_path=args.chromium, headless=True, args=['--disable-dev-shm-usage'])
+                browser = (playwright.chromium.connect_over_cdp(args.cdp_url) if args.cdp_url
+                           else playwright.chromium.launch(executable_path=args.chromium, headless=True,
+                                                           args=['--disable-dev-shm-usage']))
+                report['browser_transport'] = 'CDP' if args.cdp_url else 'Playwright'
                 report['browser_version'] = browser.version
                 report['playwright_version'] = importlib.metadata.version('playwright')
                 context = browser.new_context(viewport={'width': 1488, 'height': 981}, locale='zh-CN')
@@ -424,20 +429,22 @@ def main():
                 settings = page.get_by_role('dialog', name='配置', exact=True)
                 expect(settings.get_by_role('button', name='关闭', exact=True)).to_be_focused()
                 general = settings.get_by_role('button', name='常规', exact=True)
-                background = settings.get_by_role('button', name='后台', exact=True)
+                hosts = settings.get_by_role('button', name='主机', exact=True)
+                for retired in ('后台', '恢复'):
+                    expect(settings.get_by_role('button', name=retired, exact=True)).to_have_count(0)
                 expect(general).to_have_attribute('aria-pressed', 'true')
+                configuration_image = output / 'configuration-general.png'
+                page.screenshot(path=str(configuration_image))
+                report['screenshots'].append(str(configuration_image))
                 page.keyboard.press('Tab')
                 expect(general).to_be_focused()
                 page.keyboard.press('Tab')
-                expect(background).to_be_focused()
+                expect(hosts).to_be_focused()
                 page.keyboard.press('Enter')
-                background_summary = disclosure(settings, '后台与登录启动')
-                expect(background_summary).to_be_visible()
-                assert background_summary.evaluate('(e)=>!e.parentElement.open')
-                expect(settings.get_by_role('region', name='下次登录时启动后台', exact=True)).to_have_count(0)
+                expect(hosts).to_have_attribute('aria-pressed', 'true')
                 page.keyboard.press('Escape')
                 expect(preferences).to_be_focused()
-                passed('dock configuration supports keyboard navigation, closed details and focus return')
+                passed('dock configuration exposes General and Hosts with keyboard navigation and focus return')
                 page.get_by_role('button', name='项目与工作区', exact=True).click()
                 projects = page.get_by_role('dialog', name='项目与工作区', exact=True)
                 projects.get_by_role('combobox', name='项目', exact=True).select_option('')

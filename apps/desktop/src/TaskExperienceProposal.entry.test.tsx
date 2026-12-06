@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -29,7 +29,7 @@ const emptyReads = [
   'data_validation_policies_list', 'data_validations_list', 'command_validation_policies_list', 'command_validations_list',
   'goal_runs_list', 'goal_graph_runs_list',
 ];
-const reads = ['system_snapshot', 'events_subscribe', 'projects_list', 'client_recovery_list', 'tasks_history', ...emptyReads];
+const reads = ['system_snapshot', 'events_subscribe', 'projects_list', 'tasks_history', ...emptyReads];
 
 let tasks: Task[];
 
@@ -45,7 +45,6 @@ beforeEach(() => {
       case 'events_subscribe': return response({ events: [], next_cursor: 20, sequence: 20, gap: false });
       case 'projects_list': return response([atlas, boreal]);
       case 'tasks_history': return response({task_id:args?.taskId, events:[], next_cursor:null});
-      case 'client_recovery_list': return response({ entries: [] });
       default:
         if (emptyReads.includes(command)) return response([]);
         throw new Error(`Unexpected IPC command ${command}`);
@@ -134,7 +133,7 @@ it('removes the candidate when refresh can no longer verify its acceptance refer
   expect(editor().getByText('acceptance:atlas')).toBeVisible();
   tasks = [{ ...accepted, acceptance_ref: null }];
   fireEvent.focus(window);
-  await screen.findByText('Background disconnected');
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Experience candidate' })).toBeNull());
   await userEvent.click(screen.getByText('Connection evidence'));
   expect(screen.getByText('Invalid accepted Task projection')).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Experience candidate' })).toBeNull();

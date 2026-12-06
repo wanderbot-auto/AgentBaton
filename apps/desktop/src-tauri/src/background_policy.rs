@@ -1,7 +1,9 @@
 //! Window-only background actions. There is no exit, close/destroy, navigation,
 //! provider stop or execution dispatch in this contract.
+#[cfg(test)]
 use serde_json::Value;
 
+#[cfg(test)]
 pub(crate) fn status_instance<'a>(
     response: &'a Value,
     expected: Option<&str>,
@@ -96,57 +98,6 @@ pub(crate) fn restore_existing(
         apply(step)?;
     }
     Ok(())
-}
-
-/// A queued main-thread action must not begin after its caller timed out.
-/// Once begun, a timeout remains unknown rather than being called not-started.
-pub(crate) struct HideGate(std::sync::atomic::AtomicU8);
-impl HideGate {
-    pub(crate) fn new() -> Self {
-        Self(std::sync::atomic::AtomicU8::new(0))
-    }
-    pub(crate) fn begin(&self) -> bool {
-        self.0
-            .compare_exchange(
-                0,
-                1,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-            )
-            .is_ok()
-    }
-    pub(crate) fn expire(&self) -> bool {
-        self.0
-            .compare_exchange(
-                0,
-                2,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-            )
-            .is_ok()
-    }
-}
-#[derive(Debug)]
-pub(crate) struct HideFailure {
-    pub code: &'static str,
-    pub message: String,
-    pub state: &'static str,
-}
-impl HideFailure {
-    pub(crate) fn not_started(message: String) -> Self {
-        Self {
-            code: "BACKGROUND_HIDE_UNAVAILABLE",
-            message,
-            state: "not_started",
-        }
-    }
-    pub(crate) fn unknown(message: String) -> Self {
-        Self {
-            code: "OUTCOME_UNKNOWN",
-            message,
-            state: "unknown",
-        }
-    }
 }
 
 #[cfg(test)]
@@ -272,15 +223,5 @@ mod tests {
         .is_err());
         visible.set(false);
         assert!(!visible.get());
-    }
-    #[test]
-    fn expired_main_thread_dispatch_cannot_hide_later_or_claim_started_work_absent() {
-        let queued = HideGate::new();
-        assert!(queued.expire());
-        assert!(!queued.begin());
-        let started = HideGate::new();
-        assert!(started.begin());
-        assert!(!started.expire());
-        assert!(!started.begin());
     }
 }

@@ -67,31 +67,6 @@ pub(crate) fn restore_main(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
     })
 }
-pub(crate) fn hide_main(
-    window: &tauri::WebviewWindow,
-) -> Result<(), crate::background_policy::HideFailure> {
-    use crate::background_policy::HideFailure;
-    let ready = window
-        .state::<BackgroundWindow>()
-        .restoration_ready
-        .load(Ordering::Acquire)
-        && window
-            .app_handle()
-            .tray_by_id("background-restore")
-            .is_some();
-    // Policy failures are proven before native hiding begins; a native API
-    // failure itself does not prove that visibility remained unchanged.
-    hide_existing(
-        window.label(),
-        ready,
-        native_parent::background_hide_blocked(window.label()),
-        || Ok(()),
-    )
-    .map_err(HideFailure::not_started)?;
-    window
-        .hide()
-        .map_err(|e| HideFailure::unknown(e.to_string()))
-}
 pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     // Preserve existing close invalidation and the already-started private
     // approval completion contract before deciding whether hiding is safe.

@@ -17,7 +17,7 @@ fn error(error: CoreError) -> Value {
     json!({"request_id":null,"error":error,"revision":0,"warnings":[]})
 }
 fn uncertain(marker: &ClientRecoveryMarker, confirmed: bool) -> Value {
-    let mut e=CoreError::new("OUTCOME_UNKNOWN","The original managed creation needs recovery; open Settings → Creation recovery and use its original record");
+    let mut e=CoreError::new("OUTCOME_UNKNOWN","The original managed creation needs recovery; check the original request in its Skill or MCP page");
     e.side_effect_state = if confirmed { "confirmed" } else { "unknown" }.into();
     e.details_ref = Some(format!("client-recovery:{}", marker.entry_id));
     error(e)
@@ -194,23 +194,26 @@ fn creation_matches(response: &Value, marker: &ClientRecoveryMarker) -> bool {
             ManagedCreationKind::ManagedSkill => p.get("managed_skill").is_some(),
         }
 }
-pub(crate) fn list(runtime: &Path) -> WireResult {
+pub(crate) fn list(runtime: &Path, kind: ManagedCreationKind) -> WireResult {
     Ok(
         match ClientRecoveryJournal::new(runtime).and_then(|j| j.list()) {
-            Ok(entries) => json!({"result":{"entries":entries},"revision":0,"warnings":[]}),
+            Ok(entries) => {
+                let entries: Vec<_> = entries.into_iter().filter(|marker| marker.kind == kind).collect();
+                json!({"result":{"entries":entries},"revision":0,"warnings":[]})
+            },
             Err(e) => error(e),
         },
     )
 }
-pub(crate) fn captured(runtime: &Path, entry_id: &str) -> Result<ClientRecoveryMarker, CoreError> {
+pub(crate) fn captured(runtime: &Path, kind: ManagedCreationKind, entry_id: &str) -> Result<ClientRecoveryMarker, CoreError> {
     ClientRecoveryJournal::new(runtime)?
         .list()?
         .into_iter()
-        .find(|m| m.entry_id == entry_id)
+        .find(|m| m.kind == kind && m.entry_id == entry_id)
         .ok_or_else(|| {
             CoreError::new(
                 "NOT_FOUND",
-                "This recovery entry is no longer present; refresh the original recovery list",
+                "This recovery entry is no longer present; refresh the pending request",
             )
         })
 }
@@ -218,7 +221,7 @@ pub(crate) fn still_current(
     runtime: &Path,
     marker: &ClientRecoveryMarker,
 ) -> Result<(), CoreError> {
-    let current = captured(runtime, &marker.entry_id)?;
+    let current = captured(runtime, marker.kind, &marker.entry_id)?;
     if current != *marker {
         return Err(CoreError::new(
             "INPUT_CHANGED",
@@ -229,10 +232,11 @@ pub(crate) fn still_current(
 }
 pub(crate) fn get(
     runtime: &Path,
+    kind: ManagedCreationKind,
     entry_id: &str,
     mut core: impl FnMut(Value) -> WireResult,
 ) -> WireResult {
-    let marker = match captured(runtime, entry_id) {
+    let marker = match captured(runtime, kind, entry_id) {
         Ok(m) => m,
         Err(e) => return Ok(error(e)),
     };
@@ -262,7 +266,7 @@ pub(crate) fn reconcile_response(
     Ok(clear_terminal(&journal, marker, response))
 }
 fn with_warning(mut response: Value) -> Value {
-    let text=json!("The known outcome is preserved, but its private recovery entry could not be cleared; refresh Creation recovery before another creation");
+    let text=json!("The known outcome is preserved, but its private recovery entry could not be cleared; refresh the pending request before another creation");
     if let Some(warnings) = response.get_mut("warnings").and_then(Value::as_array_mut) {
         warnings.push(text);
     } else {
@@ -579,10 +583,32 @@ mod tests {
         assert_eq!(entry(&root).request_key, KEY);
     }
     #[test]
+    fn pending_creation_operations_are_scoped_to_the_capability() {
+        let root = fixture();
+        let mcp = reserve(&root, KEY);
+        let journal = ClientRecoveryJournal::new(&root).unwrap();
+        let mut skill_binding = binding(ManagedCreationKind::ManagedMcp, &selection(), NEXT).unwrap();
+        skill_binding.kind = ManagedCreationKind::ManagedSkill;
+        let skill = journal.reserve(skill_binding).unwrap();
+
+        for marker in [&mcp, &skill] {
+            let pending = list(&root, marker.kind).unwrap();
+            assert_eq!(pending["result"]["entries"], json!([marker]));
+        }
+        let cross_kind = get(&root, skill.kind, &mcp.entry_id, |_| {
+            panic!("A foreign marker must never reach Core")
+        })
+        .unwrap();
+        assert_eq!(cross_kind["error"]["code"], "NOT_FOUND");
+        assert_eq!(captured(&root, mcp.kind, &skill.entry_id).unwrap_err().code, "NOT_FOUND");
+        assert_eq!(journal.list().unwrap(), vec![mcp, skill]);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn readonly_reconciliation_requires_complete_binding_and_never_infers_no_start() {
         let root = fixture();
         let marker = reserve(&root, KEY);
-        let unresolved = get(&root, &marker.entry_id, |command| {
+        let unresolved = get(&root, marker.kind, &marker.entry_id, |command| {
             assert_eq!(command["method"], "managed_creations.get");
             assert_eq!(command["params"], json!(marker));
             Ok(response(&marker, "unresolved"))
@@ -595,7 +621,7 @@ mod tests {
         let result = reconcile_response(&root, &marker, forged).unwrap();
         assert_eq!(result["error"]["side_effect_state"], "unknown");
         assert_eq!(entry(&root), marker);
-        let confirmed = get(&root, &marker.entry_id, |command| {
+        let confirmed = get(&root, marker.kind, &marker.entry_id, |command| {
             assert_eq!(command["method"], "managed_creations.get");
             Ok(response(&marker, "confirmed"))
         })
@@ -690,7 +716,7 @@ mod tests {
         let marker = entry(&root);
         assert_eq!(marker.request_key, KEY);
         let mut store = agentbaton_core::storage::Store::open(&root.join("test.sqlite3")).unwrap();
-        let queried = get(&root, &marker.entry_id, |command| {
+        let queried = get(&root, marker.kind, &marker.entry_id, |command| {
             assert_eq!(command["method"], "managed_creations.get");
             let m = serde_json::from_value(command["params"].clone()).unwrap();
             Ok(json!({"result":store.managed_creation_outcome(&m).unwrap()}))

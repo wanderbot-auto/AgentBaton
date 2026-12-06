@@ -14,10 +14,10 @@ from unittest.mock import patch
 import yaml
 
 from tests.infrastructure.macos_ci_partition_source_fixture import (
-    CHECKOUT, DEPENDENCY_GUARD, LOCKED_PACKAGE_SHA256, NATIVE_GATE_IDS, PACKAGE_DEPENDENCY_GUARD, PACKAGE_SHA256,
+    ACTIVE_NATIVE_GATE_IDS, CHECKOUT, DEPENDENCY_GUARD, LOCKED_PACKAGE_SHA256, PACKAGE_DEPENDENCY_GUARD, PACKAGE_SHA256,
     PARTITION_SHA256, PREFLIGHT_SHA256, PREVIOUS_SHA256, RUST_OUTER_TIMEOUT_SHA256, UPSTREAM_GATE_IDS,
     assert_action_inventory, digest, restore_locked_package_build, restore_package_partitioned_workflow, restore_partitioned_workflow,
-    restore_rust_outer_timeout, validate_package_graph, validate_partition_graph,
+    restore_rust_outer_timeout, validate_package_graph, validate_partition_graph, workflow_before_settings_removal,
 )
 
 
@@ -35,7 +35,7 @@ def current_workflow_text():
 
 
 def package_workflow_text():
-    return restore_rust_outer_timeout(restore_locked_package_build(current_workflow_text()))
+    return restore_rust_outer_timeout(restore_locked_package_build(workflow_before_settings_removal(current_workflow_text())))
 
 
 def workflow_text():
@@ -319,7 +319,7 @@ class MacosPartitionReceiptTests(MacosReceiptFixture, unittest.TestCase):
 
 class RustOuterTimeoutTests(unittest.TestCase):
     def test_only_the_ubuntu_rust_outer_timeout_differs(self):
-        actual = restore_locked_package_build(current_workflow_text())
+        actual = restore_locked_package_build(workflow_before_settings_removal(current_workflow_text()))
         prior = restore_rust_outer_timeout(actual)
         self.assertEqual(digest(actual), RUST_OUTER_TIMEOUT_SHA256)
         self.assertEqual(digest(prior), PACKAGE_SHA256)
@@ -331,7 +331,7 @@ class RustOuterTimeoutTests(unittest.TestCase):
         self.assertEqual(restore_partitioned_workflow(actual), restore_partitioned_workflow(prior))
 
     def test_unknown_timeout_changes_and_unrelated_mutations_are_rejected(self):
-        actual = restore_locked_package_build(current_workflow_text())
+        actual = restore_locked_package_build(workflow_before_settings_removal(current_workflow_text()))
         for old, new in (
             ('timeout-minutes: 30', 'timeout-minutes: 31'),
             ('timeout-minutes: 20', 'timeout-minutes: 30'),
@@ -350,7 +350,7 @@ class RustOuterTimeoutTests(unittest.TestCase):
 
 class MacosLockedPackageBuildTests(unittest.TestCase):
     def test_only_release_desktop_build_passes_locked_to_cargo(self):
-        actual = current_workflow_text()
+        actual = workflow_before_settings_removal(current_workflow_text())
         prior = restore_locked_package_build(actual)
         self.assertEqual(digest(actual), LOCKED_PACKAGE_SHA256)
         self.assertEqual(digest(prior), RUST_OUTER_TIMEOUT_SHA256)
@@ -364,7 +364,7 @@ class MacosLockedPackageBuildTests(unittest.TestCase):
         self.assertEqual(restore_partitioned_workflow(actual), restore_partitioned_workflow(prior))
 
     def test_refuses_wrong_cargo_flag_and_changes_to_the_source_guard(self):
-        actual = current_workflow_text()
+        actual = workflow_before_settings_removal(current_workflow_text())
         for old, new in (
             ('--bundles app -- --locked', '--bundles app --locked'),
             ('--bundles app -- --locked', '--bundles app -- --offline'),
@@ -381,6 +381,17 @@ class MacosLockedPackageBuildTests(unittest.TestCase):
 
 
 class MacosPackageGraphTests(unittest.TestCase):
+    def test_current_workflow_retires_only_login_registration(self):
+        current = current_workflow_text()
+        restored = workflow_before_settings_removal(current)
+        self.assertEqual(digest(restored), LOCKED_PACKAGE_SHA256)
+        for retired in ('native_registration', 'native-background-service-smoke'):
+            self.assertNotIn(retired, current)
+        validate_package_graph(load(current), background_registration=False)
+        edited = current.replace('native_library=', 'removed_native_library=', 1)
+        with self.assertRaises(ValueError):
+            restore_partitioned_workflow(edited)
+
     def test_previous_workflow_and_historical_assertions_use_the_pinned_bytes(self):
         actual = package_workflow_text()
         restored = restore_package_partitioned_workflow(actual)
@@ -452,7 +463,7 @@ class MacosPackageReceiptTests(MacosReceiptFixture, unittest.TestCase):
             'runtime_acceptance': False,
         }
         self.proof.write_text(json.dumps(self.integration, indent=2))
-        self.native_outcomes = ' '.join(f'{gate}=success' for gate in NATIVE_GATE_IDS)
+        self.native_outcomes = ' '.join(f'{gate}=success' for gate in ACTIVE_NATIVE_GATE_IDS)
 
     def native_inputs(self):
         core = self.core_receipt()
@@ -530,7 +541,7 @@ class MacosPackageReceiptTests(MacosReceiptFixture, unittest.TestCase):
 
     def test_native_completion_rejects_failed_missing_or_forged_projection(self):
         native = self.native_inputs()
-        for gate in NATIVE_GATE_IDS:
+        for gate in ACTIVE_NATIVE_GATE_IDS:
             for state in ('failure', 'skipped', 'cancelled', ''):
                 outcomes = self.native_outcomes.replace(f'{gate}=success', f'{gate}={state}')
                 with self.subTest(gate=gate, state=state), self.assertRaisesRegex(SystemExit, 'Native gate did not pass'):

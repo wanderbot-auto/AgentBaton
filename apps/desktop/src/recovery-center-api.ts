@@ -20,4 +20,21 @@ const terminalListeners=new Set<(status:RecoveryStatus)=>void>(),terminals=new M
 export function publishRecoveryTerminal(value:RecoveryStatus){const status=parseRecoveryStatus(value,value.binding);if(status.state==='unresolved')return;terminals.set(recoveryBindingKey(status.binding),status);for(const listener of terminalListeners)listener(status);}
 export function subscribeRecoveryTerminals(listener:(status:RecoveryStatus)=>void){terminalListeners.add(listener);return()=>{terminalListeners.delete(listener);};}
 export function knownRecoveryTerminal(binding:RecoveryBinding){return terminals.get(recoveryBindingKey(binding));}
-export const recoveryCenterApi={list:async():Promise<RecoveryMarker[]>=>{const r=closed(await request<unknown>('client_recovery_list'),['entries']);if(!Array.isArray(r.entries)||r.entries.length>2)return invalid();const entries=r.entries.map(parseRecoveryMarker);if(new Set(entries.map(m=>m.kind)).size!==entries.length||new Set(entries.map(m=>m.entry_id)).size!==entries.length||new Set(entries.map(m=>`${m.kind}:${m.request_key}`)).size!==entries.length)return invalid();return entries;},get:async(marker:RecoveryMarker)=>parseRecoveryOutcome(await request<unknown>('client_recovery_get',{entryId:marker.entry_id}),marker),status:async(binding:RecoveryBinding)=>parseRecoveryStatus(await request<unknown>('client_recovery_status',{binding:recoveryBinding(binding)}),binding),abandon:async(marker:RecoveryMarker)=>parseRecoveryOutcome(await request<unknown>('client_recovery_abandon',{entryId:marker.entry_id}),marker)};
+export const recoveryCenterApi = {
+  async list(kind: RecoveryMarker['kind']): Promise<RecoveryMarker[]> {
+    const response = closed(await request<unknown>('managed_creation_pending', {kind}), ['entries']);
+    if (!Array.isArray(response.entries) || response.entries.length > 1) return invalid();
+    const entries = response.entries.map(parseRecoveryMarker);
+    if (entries.some(marker => marker.kind !== kind)) return invalid();
+    return entries;
+  },
+  async get(marker: RecoveryMarker) {
+    return parseRecoveryOutcome(await request<unknown>('managed_creation_check', {kind: marker.kind, entryId: marker.entry_id}), marker);
+  },
+  async status(binding: RecoveryBinding) {
+    return parseRecoveryStatus(await request<unknown>('managed_creation_status', {binding: recoveryBinding(binding)}), binding);
+  },
+  async abandon(marker: RecoveryMarker) {
+    return parseRecoveryOutcome(await request<unknown>('managed_creation_cancel', {kind: marker.kind, entryId: marker.entry_id}), marker);
+  }
+};

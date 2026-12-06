@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { api } from './api';
-import { backgroundServiceApi } from './background-service-api';
 import { hostMessages } from './hosts-i18n';
 import { recoveryCenterApi } from './recovery-center-api';
 import { sessionApi } from './session-api';
@@ -19,10 +18,6 @@ vi.mock('./session-api', () => ({ sessionApi: { connectionsList: vi.fn(), sessio
 vi.mock('./recovery-center-api', async original => ({
   ...await original<typeof import('./recovery-center-api')>(),
   recoveryCenterApi: { list: vi.fn(), get: vi.fn(), abandon: vi.fn() },
-}));
-vi.mock('./background-service-api', async original => ({
-  ...await original<typeof import('./background-service-api')>(),
-  backgroundServiceApi: { status: vi.fn(), hide: vi.fn() },
 }));
 
 const en = hostMessages.en;
@@ -40,7 +35,6 @@ beforeEach(() => {
   vi.mocked(api.projectsList).mockResolvedValue([]);
   vi.mocked(sessionApi.sessionsList).mockResolvedValue([]);
   vi.mocked(sessionApi.connectionsList).mockResolvedValue([]);
-  vi.mocked(backgroundServiceApi.status).mockRejectedValue(new Error('unreadable'));
   vi.mocked(recoveryCenterApi.list).mockResolvedValue([]);
 });
 
@@ -97,7 +91,7 @@ it('retains the original in-flight Host request when Settings closes before rese
   const dialog = screen.getByRole('dialog', { name: 'Configuration' });
   const hostCategory = within(dialog).getByRole('button', { name: 'Hosts' });
   expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus();
-  for (const name of ['General', 'Background', 'Recovery', 'Hosts']) {
+  for (const name of ['General', 'Hosts']) {
     await user.tab();
     expect(within(dialog).getByRole('button', { name })).toHaveFocus();
   }

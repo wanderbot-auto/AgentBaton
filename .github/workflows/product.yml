@@ -958,7 +958,7 @@ jobs:
               require(core_evidence['id'] != native['id'], 'macOS Core and Native uploads must be distinct')
               native_gates = dict.fromkeys((
                   'native_frontend', 'native_sidecars', 'native_webview', 'native_owner_grant',
-                  'native_factory_approval', 'native_library', 'native_registration',
+                  'native_factory_approval', 'native_library',
                   'integration_driver', 'integration_evidence', 'native_artifact',
               ), 'success')
               integration_cases = {
@@ -1232,14 +1232,6 @@ jobs:
         env:
           RUST_TEST_THREADS: '1'
         run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-smoke,custom-protocol --lib -- --test-threads=1
-      - name: Actual Native background registration IPC in generated private paths
-        id: native_registration
-        run: |
-          set -euo pipefail
-          cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-smoke,custom-protocol --lib background_service -- --test-threads=1
-          cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-smoke,custom-protocol --bin agentbaton-native-background-service-smoke
-          cp target/debug/batond apps/desktop/src-tauri/target/debug/batond
-          python3 scripts/native-background-service-smoke.py --binary apps/desktop/src-tauri/target/debug/agentbaton-native-background-service-smoke --daemon target/debug/batond --output artifacts/native-smoke/background-registration
       - name: Actual Native integration approval and early cancellation
         id: integration_driver
         run: |
@@ -1366,7 +1358,6 @@ jobs:
             native_owner_grant=${{ steps.native_owner_grant.outcome }}
             native_factory_approval=${{ steps.native_factory_approval.outcome }}
             native_library=${{ steps.native_library.outcome }}
-            native_registration=${{ steps.native_registration.outcome }}
             integration_driver=${{ steps.integration_driver.outcome }}
             integration_evidence=${{ steps.integration_evidence.outcome }}
             native_artifact=${{ steps.native_artifact.outcome }}

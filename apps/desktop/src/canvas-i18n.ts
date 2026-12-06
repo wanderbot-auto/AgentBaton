@@ -1,7 +1,7 @@
 export const canvasMessages = {
   en: {
     phases: { outcome_unknown: 'Outcome unknown', awaiting_acceptance: 'Awaiting review', awaiting_approval: 'Approval needed', blocked: 'Blocked', ready: 'Ready', starting: 'Starting' },
-    sections: { connections: 'Connections', skills: 'Skills', mcp: 'MCP', general: 'General', background: 'Background', recovery: 'Recovery', hosts: 'Hosts' },
+    sections: { connections: 'Connections', skills: 'Skills', mcp: 'MCP', general: 'General', hosts: 'Hosts' },
     offline: 'Background disconnected', cachedTasks: 'Showing the last loaded tasks.', clearFilters: 'Clear filters',
     journalFilters: { label: 'Event type', all: 'All events', tasks: 'Tasks', messages: 'Conversations', approvals: 'Approvals', empty: 'No matching events in this page.' }, filters: 'Task status filters',
     emptyProject: 'This project has no tasks yet.', emptyTasks: 'No tasks yet.', replyRecorded: 'Agent replied',
@@ -36,7 +36,7 @@ export const canvasMessages = {
   },
   zh: {
     phases: { outcome_unknown: '结果未知', awaiting_acceptance: '待验收', awaiting_approval: '待审批', blocked: '已阻塞', ready: '就绪', starting: '启动中' },
-    sections: { connections: '连接', skills: 'Skill', mcp: 'MCP', general: '常规', background: '后台', recovery: '恢复', hosts: '主机' },
+    sections: { connections: '连接', skills: 'Skill', mcp: 'MCP', general: '常规', hosts: '主机' },
     offline: '后台未连接', cachedTasks: '显示上次读取的任务。', clearFilters: '清除筛选',
     journalFilters: { label: '事件类型', all: '所有事件', tasks: '任务', messages: '对话', approvals: '授权', empty: '当前页没有匹配的事件。' }, filters: '任务状态筛选',
     emptyProject: '这个项目还没有任务。', emptyTasks: '还没有任务。', replyRecorded: 'Agent 已回复',

@@ -4,6 +4,8 @@ import re
 
 import yaml
 
+from tests.infrastructure.host_native_schema19_source_fixture import restore_settings_predecessor
+
 
 PREVIOUS_SHA256 = '80e53ff9052815bbdb5fa9eb2c132b4b4ba632b4e6245b096fb573206eef616c'
 PARTITION_SHA256 = '854c9502d344002ff81535d62a002c9af63c96dbb5d01ea167c7724699f39b57'
@@ -58,6 +60,7 @@ NATIVE_GATE_IDS = (
     'native_factory_approval', 'native_library', 'native_registration',
     'integration_driver', 'integration_evidence', 'native_artifact',
 )
+ACTIVE_NATIVE_GATE_IDS = tuple(name for name in NATIVE_GATE_IDS if name != 'native_registration')
 NATIVE_OUTPUTS = {
     'source_receipt': '${{ steps.native_source_complete.outputs.source_receipt }}',
     'native_evidence_id': '${{ steps.native_artifact.outputs.artifact-id }}',
@@ -207,7 +210,7 @@ def raw_steps(job):
     return [steps[start:end] for start, end in zip(edges, edges[1:])]
 
 
-def validate_package_graph(document):
+def validate_package_graph(document, *, background_registration=True):
     """Check the three runner dependencies, commands and finite upload roles."""
     jobs = document['jobs']
     require(set(jobs) == {'core', 'frontend', 'desktop', 'desktop_release', 'desktop_package'},
@@ -230,7 +233,9 @@ def validate_package_graph(document):
     require(core['outputs'] == UPSTREAM_OUTPUTS and native['outputs'] == NATIVE_OUTPUTS,
             'macOS job proof must originate from completion and upload')
     early, middle, last = (lane['steps'] for lane in (core, native, package))
-    require((len(early), len(middle), len(last)) == (16, 17, 13), 'macOS packaging step inventory changed')
+    gate_ids = NATIVE_GATE_IDS if background_registration else ACTIVE_NATIVE_GATE_IDS
+    native_step_count = 16 + int(background_registration)
+    require((len(early), len(middle), len(last)) == (16, native_step_count, 13), 'macOS packaging step inventory changed')
     require(middle[0].get('name') == DEPENDENCY_GUARD
             and set(middle[0]) == {'name', 'env', 'run'}
             and middle[0]['env'] == {'MACOS_CORE_RESULT': '${{ needs.desktop.result }}', **RELEASE_INPUTS}
@@ -248,9 +253,9 @@ def validate_package_graph(document):
             and all(all(step['env'].get(k) == v for k, v in NATIVE_INPUTS.items()) for step in bindings[4:]),
             'macOS packaging source bindings or provenance inputs changed')
     gateway = middle[-1]['env']
-    require(tuple(middle[index]['id'] for index in (5, 6, *range(8, 16))) == NATIVE_GATE_IDS
+    require(tuple(middle[index]['id'] for index in (5, 6, *range(8, native_step_count - 1))) == gate_ids
             and gateway['MACOS_NATIVE_GATE_OUTCOMES'] ==
-            ' '.join(f'{name}=${{{{ steps.{name}.outcome }}}}' for name in NATIVE_GATE_IDS)
+            ' '.join(f'{name}=${{{{ steps.{name}.outcome }}}}' for name in gate_ids)
             and gateway['MACOS_NATIVE_START_CONTEXT'] == '${{ steps.native_source_start.outputs.source_context }}'
             and gateway['MACOS_NATIVE_ARTIFACT_ID'] == NATIVE_OUTPUTS['native_evidence_id']
             and gateway['MACOS_NATIVE_ARTIFACT_SHA256'] == NATIVE_OUTPUTS['native_evidence_sha256'],
@@ -263,7 +268,7 @@ def validate_package_graph(document):
     require(middle[2]['id'] == 'native_source_start' and middle[-1]['id'] == 'native_source_complete'
             and [step['if'] for step in middle if 'if' in step] ==
             [NATIVE_CONDITIONAL.split('if: ', 1)[1].strip()] * 2
-            and all('if' in middle[index] for index in (14, 15))
+            and all('if' in step for step in middle[-3:-1])
             and all('if' not in step for step in last)
             and last[11]['id'] == 'development_artifact'
             and last[-1]['env']['MACOS_DEVELOPMENT_ARTIFACT_ID'] == '${{ steps.development_artifact.outputs.artifact-id }}'
@@ -346,8 +351,13 @@ def restore_package_partitioned_workflow(text):
     return restored
 
 
+def workflow_before_settings_removal(text):
+    return restore_settings_predecessor('.github/workflows/product.yml', text.encode()).decode()
+
+
 def restore_partitioned_workflow(text):
     """Reverse only the reviewed split, leaving all old assertions on exact bytes."""
+    text = workflow_before_settings_removal(text)
     pin = digest(text)
     if pin == LOCKED_PACKAGE_SHA256:
         text = restore_locked_package_build(text)
@@ -384,6 +394,7 @@ def restore_partitioned_workflow(text):
 
 def normalize_partitioned_workflow(text):
     """Feed legacy adapters only the admitted inverse or their own input."""
+    text = workflow_before_settings_removal(text)
     if digest(text) in (PARTITION_SHA256, PACKAGE_SHA256, RUST_OUTER_TIMEOUT_SHA256, LOCKED_PACKAGE_SHA256):
         return restore_partitioned_workflow(text)
     return text

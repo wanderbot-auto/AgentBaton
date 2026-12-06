@@ -1,5 +1,7 @@
 """Restore the exact pre-handshake lib.rs for historical Host source checks."""
 from hashlib import sha256
+import json
+from pathlib import Path
 
 # Full reviewed native-handshake source and the 02f28862 Git blob.
 _CURRENT_SHA256 = "732cdee38bf31f4dbcbe5d4a86f5626ea3010f08a4600f2a47e67ad03be9c204"
@@ -66,10 +68,33 @@ _PREDECESSOR_TEST = b"""    #[test]
 """
 
 
+_SETTINGS_LAYER = json.loads(
+    (Path(__file__).parent / 'fixtures/desktop_settings_removal_inverse.json').read_text()
+)
+
+
+def restore_settings_predecessor(path: str, source: bytes) -> bytes:
+    """Peel the exact settings-removal layer before running historical source pins."""
+    layer = _SETTINGS_LAYER[path]
+    if sha256(source).hexdigest() != layer['current']:
+        return source
+    restored = source.decode('utf-8')
+    for offset, current, predecessor in reversed(layer['edits']):
+        end = offset + len(current)
+        if restored[offset:end] != current:
+            raise ValueError('Settings removal inverse anchor changed')
+        restored = restored[:offset] + predecessor + restored[end:]
+    result = restored.encode('utf-8')
+    if sha256(result).hexdigest() != layer['previous']:
+        raise ValueError('Settings removal inverse did not restore the exact predecessor')
+    return result
+
+
 def restore_host_native_schema18(source: bytes) -> bytes:
     """Accept only the fixed current lib.rs and recover the exact previous bytes."""
     if type(source) is not bytes:
         raise ValueError("Native handshake inverse requires raw bytes")
+    source = restore_settings_predecessor('apps/desktop/src-tauri/src/lib.rs', source)
     if sha256(source).hexdigest() == _TASK_HISTORY_SHA256:
         for addition in (_TASK_HISTORY_COMMAND, _TASK_HISTORY_ENTRY):
             if source.count(addition) != 1:
