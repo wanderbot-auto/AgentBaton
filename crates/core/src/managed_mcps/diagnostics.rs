@@ -9,6 +9,11 @@ use std::{
     io::{self, Read, Seek, Write},
     os::unix::{fs::DirBuilderExt, process::ExitStatusExt},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+    sync::{
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        Arc,
+    },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -360,44 +365,14 @@ impl Store {
         if !cancelled_before_admission {
             private_directory(private_runtime)?;
         }
-
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(db_error)?;
-        recheck(&tx, &pending)?;
-        pending.check_expiry()?;
-        journal_intent(&tx, &pending)?;
-        tx.commit().map_err(db_error)?;
-
-        let mut attempt = ManagedMcpDiagnosticAttempt {
-            receipt: ManagedMcpDiagnosticReceipt {
-                diagnostic_id: pending.review.diagnostic_id.clone(),
-                review_digest: pending.review_digest.clone(),
-                evidence_source: "standalone_local_mcp_diagnostic".into(),
-                outcome: McpDiagnosticOutcome::Cancelled,
-                direct_child: McpDiagnosticExit::NotStarted,
-                protocol_version: None,
-                runtime_snapshot_digest: None,
-                launched_entry: None,
-                entry_directory: None,
-                entry_cleanup: McpDiagnosticEntryCleanup::NotAllocated,
-                configured_tools_seen: vec![],
-                other_tool_count: None,
-                stderr_bytes_observed: 0,
-            },
-            child: None,
-            entry: None,
-            recorded: false,
-        };
-        if !cancelled_before_admission && !cancel.load(Ordering::Acquire) {
-            match private_paths(private_runtime, &pending.review.diagnostic_id) {
-                Ok(paths) => launch(&self.conn, &pending, paths, cancel, &mut attempt),
-                Err(_) => attempt.receipt.outcome = McpDiagnosticOutcome::StartupFailed,
-            }
-        }
-        // A failed SQLite write must not discard a collected receipt or an
-        // unreaped child. The durable launch marker keeps further runs blocked.
+        admit(self, &pending, || recheck_source(&pending.review))?;
+        let mut attempt = run_admitted(
+            &pending,
+            private_runtime,
+            cancel,
+            cancelled_before_admission,
+            || recheck(&self.conn, &pending),
+        );
         let _ = attempt.persist_observation(self);
         Ok(attempt)
     }
@@ -426,12 +401,190 @@ impl Store {
     }
 }
 
-fn review(
+/// One actor-owned worker for the single durable diagnostic slot. The worker
+/// never owns a Store or writes a receipt. The actor answers its binding
+/// checks from current records and retains the original returned child handle.
+#[derive(Default)]
+pub struct ManagedMcpDiagnosticWorker {
+    running: Option<RunningDiagnostic>,
+    observation: Option<(ManagedMcpDiagnosticReview, ManagedMcpDiagnosticAttempt)>,
+}
+
+struct RunningDiagnostic {
+    review: ManagedMcpDiagnosticReview,
+    cancel: Arc<AtomicBool>,
+    checks: Receiver<SyncSender<Result<()>>>,
+    thread: JoinHandle<ManagedMcpDiagnosticAttempt>,
+}
+
+impl ManagedMcpDiagnosticWorker {
+    pub fn has_work(&self) -> bool {
+        self.running.is_some() || self.observation.is_some()
+    }
+
+    pub fn start(
+        &mut self,
+        store: &mut Store,
+        approval: OwnerConfirmedMcpDiagnostic,
+        private_runtime: &Path,
+    ) -> Result<String> {
+        if self.has_work() {
+            return Err(reconciliation_required());
+        }
+        let pending = approval.0;
+        pending.check_expiry()?;
+        let runtime_identity = private_directory(private_runtime)?;
+        let runtime = private_runtime.to_path_buf();
+        let review = pending.review.clone();
+        let id = review.diagnostic_id.clone();
+        let review_digest = pending.review_digest.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let (sender, checks) = mpsc::sync_channel(1);
+        // Recheck the file on the worker. The actor rechecks all review-bound
+        // database records here and again before launch and completion.
+        admit(store, &pending, || Ok(()))?;
+        let thread = thread::Builder::new()
+            .name("baton-mcp-diagnostic".into())
+            .spawn(move || {
+                if private_directory(&runtime).ok() != Some(runtime_identity) {
+                    let mut attempt = empty_attempt(
+                        pending.review.diagnostic_id.clone(),
+                        pending.review_digest.clone(),
+                    );
+                    attempt.receipt.outcome = McpDiagnosticOutcome::InputChanged;
+                    return attempt;
+                }
+                run_admitted(&pending, &runtime, &worker_cancel, false, || {
+                    recheck_source(&pending.review)?;
+                    request_binding_check(&sender, &worker_cancel)
+                })
+            });
+        match thread {
+            Ok(thread) => {
+                self.running = Some(RunningDiagnostic {
+                    review,
+                    cancel,
+                    checks,
+                    thread,
+                })
+            }
+            Err(_) => {
+                // No worker was started. Persist that observation against the
+                // admitted durable intent or retry it on the next actor tick.
+                let mut attempt = empty_attempt(id.clone(), review_digest);
+                attempt.receipt.outcome = McpDiagnosticOutcome::StartupFailed;
+                self.observation = Some((review, attempt));
+            }
+        }
+        Ok(id)
+    }
+
+    pub fn tick(&mut self, store: &mut Store) -> Result<()> {
+        if let Some(running) = &self.running {
+            if let Ok(reply) = running.checks.try_recv() {
+                let _ = reply.try_send(recheck_binding(&store.conn, &running.review));
+            }
+            if running.thread.is_finished() {
+                self.join()?;
+            }
+        }
+        if let Some((review, attempt)) = &mut self.observation {
+            if attempt.receipt.outcome == McpDiagnosticOutcome::Enumerated
+                && recheck_binding(&store.conn, review).is_err()
+            {
+                attempt.receipt.outcome = McpDiagnosticOutcome::InputChanged;
+                attempt.recorded = false;
+            }
+            attempt.reconcile(store)?;
+            if attempt.journal_recorded() && !attempt.receipt().needs_reconciliation() {
+                self.observation = None;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn request_cancel_exact(&self, diagnostic_id: &str) -> Result<()> {
+        let running = self
+            .running
+            .as_ref()
+            .filter(|running| running.review.diagnostic_id == diagnostic_id)
+            .ok_or_else(|| {
+                CoreError::new("NOT_FOUND", "No running diagnostic with this identifier")
+            })?;
+        running.cancel.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn request_cancel(&self) {
+        if let Some(running) = &self.running {
+            running.cancel.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn shutdown(&mut self, store: &mut Store) -> Result<()> {
+        self.request_cancel();
+        self.join()?;
+        self.tick(store)?;
+        if self.has_work() {
+            return Err(reconciliation_required());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reap_owned_worker(&mut self) {
+        self.request_cancel();
+        let _ = self.join();
+    }
+
+    fn join(&mut self) -> Result<()> {
+        if let Some(running) = self.running.take() {
+            // Only the exact owned worker supplies an observation. A panic
+            // leaves the committed intent unresolved.
+            let result = running
+                .thread
+                .join()
+                .map_err(|_| reconciliation_required())?;
+            self.observation = Some((running.review, result));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ManagedMcpDiagnosticWorker {
+    fn drop(&mut self) {
+        self.reap_owned_worker();
+    }
+}
+
+fn request_binding_check(
+    sender: &SyncSender<SyncSender<Result<()>>>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let (reply, result) = mpsc::sync_channel(1);
+    sender.try_send(reply).map_err(|_| changed())?;
+    let deadline = Instant::now() + IO_TIMEOUT;
+    while !cancel.load(Ordering::Acquire) && Instant::now() < deadline {
+        match result.recv_timeout(TICK) {
+            Ok(result) => return result,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    Err(changed())
+}
+
+fn reconciliation_required() -> CoreError {
+    CoreError::new(
+        "DIAGNOSTIC_RECONCILIATION_REQUIRED",
+        "A prior diagnostic intent must be reconciled before starting another",
+    )
+}
+
+fn binding_records(
     db: &Connection,
     request: &ManagedMcpDiagnosticRequest,
-    id: &str,
-    expires_at_ms: i64,
-) -> Result<ManagedMcpDiagnosticReview> {
+) -> Result<(Project, ProviderConnection)> {
     key_valid(&request.project_id)?;
     let raw: Option<String> = db
         .query_row(
@@ -452,6 +605,16 @@ fn review(
     if connection.revision != request.connection_revision || connection.probe_state != "ready" {
         return Err(changed());
     }
+    Ok((project, connection))
+}
+
+fn review(
+    db: &Connection,
+    request: &ManagedMcpDiagnosticRequest,
+    id: &str,
+    expires_at_ms: i64,
+) -> Result<ManagedMcpDiagnosticReview> {
+    let (project, connection) = binding_records(db, request)?;
     if connection.host_id != "local" {
         return Err(CoreError::new(
             "CAPABILITY_UNSUPPORTED",
@@ -505,17 +668,89 @@ fn review(
     })
 }
 
-fn recheck(db: &Connection, pending: &PendingMcpDiagnostic) -> Result<()> {
-    let current = review(
-        db,
-        &pending.review.request,
-        &pending.review.diagnostic_id,
-        pending.review.expires_at_ms,
-    )?;
-    if digest(&current)? != pending.review_digest {
+fn recheck_binding(db: &Connection, review: &ManagedMcpDiagnosticReview) -> Result<()> {
+    let (project, connection) = binding_records(db, &review.request)?;
+    if digest(&project)? != review.project_digest
+        || digest(&connection)? != review.connection_digest
+    {
         return Err(changed());
     }
     Ok(())
+}
+
+fn recheck_source(review: &ManagedMcpDiagnosticReview) -> Result<()> {
+    let source = source_binding(&review.server.executable)?;
+    if source["executable_sha256"] != review.server.executable_sha256
+        || source["identity"] != review.executable_identity
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+fn recheck(db: &Connection, pending: &PendingMcpDiagnostic) -> Result<()> {
+    recheck_binding(db, &pending.review)?;
+    recheck_source(&pending.review)
+}
+
+fn admit(
+    store: &mut Store,
+    pending: &PendingMcpDiagnostic,
+    check_source: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    pending.check_expiry()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    recheck_binding(&tx, &pending.review)?;
+    check_source()?;
+    pending.check_expiry()?;
+    journal_intent(&tx, pending)?;
+    tx.commit().map_err(db_error)
+}
+
+fn empty_attempt(id: String, review_digest: String) -> ManagedMcpDiagnosticAttempt {
+    ManagedMcpDiagnosticAttempt {
+        receipt: ManagedMcpDiagnosticReceipt {
+            diagnostic_id: id,
+            review_digest: review_digest,
+            evidence_source: "standalone_local_mcp_diagnostic".into(),
+            outcome: McpDiagnosticOutcome::Cancelled,
+            direct_child: McpDiagnosticExit::NotStarted,
+            protocol_version: None,
+            runtime_snapshot_digest: None,
+            launched_entry: None,
+            entry_directory: None,
+            entry_cleanup: McpDiagnosticEntryCleanup::NotAllocated,
+            configured_tools_seen: vec![],
+            other_tool_count: None,
+            stderr_bytes_observed: 0,
+        },
+        child: None,
+        entry: None,
+        recorded: false,
+    }
+}
+
+fn run_admitted(
+    pending: &PendingMcpDiagnostic,
+    private_runtime: &Path,
+    cancel: &AtomicBool,
+    cancelled_before_admission: bool,
+    check: impl FnMut() -> Result<()>,
+) -> ManagedMcpDiagnosticAttempt {
+    let mut attempt = empty_attempt(
+        pending.review.diagnostic_id.clone(),
+        pending.review_digest.clone(),
+    );
+    if !cancelled_before_admission && !cancel.load(Ordering::Acquire) {
+        match private_paths(private_runtime, &pending.review.diagnostic_id) {
+            Ok(paths) => launch(pending, paths, cancel, &mut attempt, check),
+            Err(_) => attempt.receipt.outcome = McpDiagnosticOutcome::StartupFailed,
+        }
+    }
+    attempt
 }
 
 fn journal_intent(tx: &Transaction<'_>, pending: &PendingMcpDiagnostic) -> Result<()> {
@@ -528,10 +763,7 @@ fn journal_intent(tx: &Transaction<'_>, pending: &PendingMcpDiagnostic) -> Resul
         )
         .map_err(db_error)?;
     if previous {
-        return Err(CoreError::new(
-            "DIAGNOSTIC_RECONCILIATION_REQUIRED",
-            "A prior diagnostic intent must be reconciled before starting another",
-        ));
+        return Err(reconciliation_required());
     }
     tx.execute(
         "INSERT INTO idempotency(scope,key,payload,result) VALUES(?1,?2,?3,'null'),(?1,?4,?2,'null')",
@@ -1100,11 +1332,11 @@ fn supports_copy_on_platform(source: &File) -> bool {
 }
 
 fn launch(
-    db: &Connection,
     pending: &PendingMcpDiagnostic,
     paths: PrivatePaths,
     cancel: &AtomicBool,
     attempt: &mut ManagedMcpDiagnosticAttempt,
+    mut check: impl FnMut() -> Result<()>,
 ) {
     use McpDiagnosticOutcome::*;
     let fresh = paths
@@ -1126,10 +1358,13 @@ fn launch(
             return;
         }
     };
-    if private_directory(&paths.work).ok() != Some(paths.work_identity)
-        || recheck(db, pending).is_err()
-    {
-        attempt.receipt.outcome = InputChanged;
+    if cancel.load(Ordering::Acquire) {
+        return;
+    }
+    if private_directory(&paths.work).ok() != Some(paths.work_identity) || check().is_err() {
+        if !cancel.load(Ordering::Acquire) {
+            attempt.receipt.outcome = InputChanged;
+        }
         return;
     }
     if !entry.matches_private_copy() {
@@ -1198,8 +1433,12 @@ fn launch(
             attempt.receipt.outcome = Cancelled;
         } else if io.stderr_bytes > MAX_STDERR {
             attempt.receipt.outcome = ResourceLimit;
-        } else if recheck(db, pending).is_err() {
-            attempt.receipt.outcome = InputChanged;
+        } else if check().is_err() {
+            attempt.receipt.outcome = if cancel.load(Ordering::Acquire) {
+                Cancelled
+            } else {
+                InputChanged
+            };
         }
     }
 }
@@ -1512,5 +1751,335 @@ impl<'a> ProbeIo<'a> {
             cursor = Some(next);
         }
         Err(ResourceLimit)
+    }
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+    use crate::conversation_tests::{fixture, Fixture};
+
+    fn write_executable(path: &Path, content: &str) {
+        fs::write(path, content).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    fn probe(fixture: &mut Fixture, id: &str) -> ProviderConnection {
+        let mut supervisor = Supervisor::new(&fixture.runtime);
+        supervisor.probe(&fixture.store, id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while supervisor.has_owned_io() {
+            assert!(Instant::now() < deadline, "version probe stalled");
+            supervisor.tick(&mut fixture.store).unwrap();
+            thread::sleep(TICK);
+        }
+        let connection = fixture.store.get_connection(id).unwrap();
+        assert_eq!(connection.probe_state, "ready");
+        connection
+    }
+
+    fn diagnostic_fixture() -> (Fixture, ManagedMcpDiagnosticRequest) {
+        let mut fixture = fixture();
+        let executable = fixture.runtime.join("generated-diagnostic-mcp");
+        let python = Command::new("python3")
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .unwrap();
+        assert!(python.status.success());
+        let python = String::from_utf8(python.stdout).unwrap();
+        let body = r#"
+import json, sys, time
+from pathlib import Path
+
+methods = []
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request["method"]
+    methods.append(method)
+    Path("methods.json").write_text(json.dumps(methods))
+    if method == "notifications/initialized":
+        continue
+    if method == "initialize":
+        result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "generated-diagnostic", "version": "1"}}
+    elif method == "tools/list":
+        deadline = time.monotonic() + 3
+        while not Path("release").exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        result = {"tools": [{"name": "read_note", "inputSchema": {"type": "object"}}]}
+    else:
+        raise AssertionError(method)
+    print(json.dumps({"id": request["id"], "jsonrpc": "2.0", "result": result}), flush=True)
+"#;
+        write_executable(&executable, &format!("#!{}\n{body}", python.trim()));
+        let codex = fixture.runtime.join("generated-codex-version");
+        write_executable(
+            &codex,
+            "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf 'Generated Codex 1.0\\n'\n",
+        );
+        let proposal = fixture
+            .store
+            .propose_connection("Codex version fixture", "codex", &codex, &[], "worker-base")
+            .unwrap();
+        let base: ProviderConnection =
+            serde_json::from_value(fixture.store.finalize_proposal(&proposal.id, 1).unwrap())
+                .unwrap();
+        let base = probe(&mut fixture, &base.id);
+        let request = ManagedMcpRequest {
+            base_connection_id: base.id,
+            expected_base_revision: base.revision,
+            new_name: "MCP worker fixture".into(),
+            operation: ManagedMcpOperation::Replace,
+            server: Some(ManagedMcpServerSelection {
+                name: "worker_mcp".into(),
+                executable: executable.to_str().unwrap().into(),
+                enabled_tools: vec!["read_note".into()],
+            }),
+        };
+        let preview = fixture.store.preview_managed_mcp(&request).unwrap();
+        let proposal = fixture
+            .store
+            .propose_managed_mcp(
+                &ManagedMcpSelection {
+                    request,
+                    expected_preview_digest: preview.preview_digest,
+                },
+                "worker-derived",
+            )
+            .unwrap();
+        let confirmed: ManagedMcpConfirmation =
+            serde_json::from_value(fixture.store.finalize_proposal(&proposal.id, 1).unwrap())
+                .unwrap();
+        let connection = probe(&mut fixture, &confirmed.connection.id);
+        let request = ManagedMcpDiagnosticRequest {
+            project_id: fixture.project.id.clone(),
+            project_revision: fixture.project.revision,
+            connection_id: connection.id,
+            connection_revision: connection.revision,
+            server_name: "worker_mcp".into(),
+            entry_mode: McpDiagnosticEntryMode::Relocatable,
+        };
+        (fixture, request)
+    }
+
+    fn approved(
+        store: &Store,
+        request: &ManagedMcpDiagnosticRequest,
+    ) -> OwnerConfirmedMcpDiagnostic {
+        let preview = store.preview_managed_mcp_diagnostic(request).unwrap();
+        let digest = preview.review_digest().to_owned();
+        preview.confirm_after_owner_dialog(Some(&digest)).unwrap()
+    }
+
+    fn until(mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !condition() {
+            assert!(Instant::now() < deadline, "diagnostic worker stalled");
+            thread::sleep(TICK);
+        }
+    }
+
+    #[test]
+    fn managed_mcp_worker_keeps_actor_available_and_retries_receipt_without_relaunch() {
+        let (mut fixture, request) = diagnostic_fixture();
+        let mut worker = ManagedMcpDiagnosticWorker::default();
+        let approval = approved(&fixture.store, &request);
+        let id = worker
+            .start(&mut fixture.store, approval, &fixture.runtime)
+            .unwrap();
+        let work = fixture.runtime.join(format!("mcp-diagnostic-{id}/work"));
+        let methods = work.join("methods.json");
+        let expected = json!(["initialize", "notifications/initialized", "tools/list"]);
+        until(|| {
+            worker.tick(&mut fixture.store).unwrap();
+            fs::read(&methods)
+                .ok()
+                .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+                == Some(expected.clone())
+        });
+
+        // A real generated peer is waiting on disk while this actor serves
+        // an unrelated read and the original persisted intent.
+        assert_eq!(fixture.store.list_projects().unwrap().len(), 1);
+        assert!(fixture
+            .store
+            .get_managed_mcp_diagnostic(&id)
+            .unwrap()
+            .receipt
+            .is_none());
+        let duplicate = approved(&fixture.store, &request);
+        assert_eq!(
+            worker
+                .start(&mut fixture.store, duplicate, &fixture.runtime)
+                .unwrap_err()
+                .code,
+            "DIAGNOSTIC_RECONCILIATION_REQUIRED"
+        );
+
+        fixture
+            .store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER deny_worker_receipt BEFORE INSERT ON events
+             WHEN json_extract(NEW.document,'$.kind')='mcp_diagnostic.observed'
+             BEGIN SELECT RAISE(ABORT,'generated write failure'); END;",
+            )
+            .unwrap();
+        fs::write(work.join("release"), "").unwrap();
+        until(|| worker.tick(&mut fixture.store).is_err());
+        assert!(fixture
+            .store
+            .get_managed_mcp_diagnostic(&id)
+            .unwrap()
+            .receipt
+            .is_none());
+        assert!(fixture
+            .store
+            .has_unresolved_managed_mcp_diagnostic()
+            .unwrap());
+        let duplicate = approved(&fixture.store, &request);
+        assert_eq!(
+            worker
+                .start(&mut fixture.store, duplicate, &fixture.runtime)
+                .unwrap_err()
+                .code,
+            "DIAGNOSTIC_RECONCILIATION_REQUIRED"
+        );
+        fixture
+            .store
+            .conn
+            .execute_batch("DROP TRIGGER deny_worker_receipt;")
+            .unwrap();
+        worker.tick(&mut fixture.store).unwrap();
+
+        let receipt = fixture
+            .store
+            .get_managed_mcp_diagnostic(&id)
+            .unwrap()
+            .receipt
+            .unwrap();
+        assert!(receipt.verified());
+        assert_eq!(receipt.configured_tools_seen, ["read_note"]);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(&methods).unwrap()).unwrap(),
+            expected
+        );
+        assert!(!worker.has_work());
+        assert!(!fixture
+            .store
+            .has_unresolved_managed_mcp_diagnostic()
+            .unwrap());
+        worker.shutdown(&mut fixture.store).unwrap();
+    }
+
+    #[test]
+    fn managed_mcp_worker_rejects_actor_binding_drift_before_launch() {
+        let (mut fixture, request) = diagnostic_fixture();
+        let mut worker = ManagedMcpDiagnosticWorker::default();
+        let approval = approved(&fixture.store, &request);
+        let id = worker
+            .start(&mut fixture.store, approval, &fixture.runtime)
+            .unwrap();
+
+        fixture
+            .store
+            .archive_project(
+                &request.project_id,
+                request.project_revision,
+                "archive-before-gate",
+            )
+            .unwrap();
+        until(|| {
+            worker.tick(&mut fixture.store).unwrap();
+            !worker.has_work()
+        });
+        let receipt = fixture
+            .store
+            .get_managed_mcp_diagnostic(&id)
+            .unwrap()
+            .receipt
+            .unwrap();
+        assert_eq!(receipt.outcome, McpDiagnosticOutcome::InputChanged);
+        assert_eq!(receipt.direct_child, McpDiagnosticExit::NotStarted);
+        assert!(!fixture
+            .runtime
+            .join(format!("mcp-diagnostic-{id}/work/methods.json"))
+            .exists());
+        assert!(!fixture
+            .store
+            .has_unresolved_managed_mcp_diagnostic()
+            .unwrap());
+    }
+
+    #[test]
+    fn managed_mcp_worker_does_not_block_daemon_unix_reads() {
+        use crate::ipc::{call, Daemon};
+
+        let (fixture, request) = diagnostic_fixture();
+        let runtime = &fixture.runtime;
+        drop(fixture.store);
+        fs::rename(&fixture.path, runtime.join("baton.sqlite3")).unwrap();
+        let mut daemon = Daemon::bind(runtime).unwrap();
+        let preview = daemon.preview_managed_mcp_diagnostic(&request).unwrap();
+        let digest = preview.review_digest().to_owned();
+        let approval = preview.confirm_after_owner_dialog(Some(&digest)).unwrap();
+        let id = daemon.start_managed_mcp_diagnostic(approval).unwrap();
+        assert!(daemon.has_pending_managed_mcp_diagnostic().unwrap());
+        let work = runtime.join(format!("mcp-diagnostic-{id}/work"));
+        let methods = work.join("methods.json");
+
+        struct StopOnDrop(Arc<AtomicBool>);
+        impl Drop for StopOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        thread::scope(|scope| {
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_on_drop = StopOnDrop(stop.clone());
+            let runner = scope.spawn(move || daemon.run(stop));
+            until(|| fs::read_to_string(&methods).is_ok_and(|log| log.contains("tools/list")));
+
+            let receipt = || {
+                call(
+                    runtime,
+                    json!({
+                        "method": "managed_mcps.diagnostic.get",
+                        "params": {"diagnostic_id": id}
+                    }),
+                )
+                .unwrap()
+            };
+            let snapshot =
+                call(runtime, json!({"method": "system.snapshot", "params": {}})).unwrap();
+            assert!(snapshot.get("result").is_some(), "{snapshot}");
+            let pending = receipt();
+            assert_eq!(pending["result"]["review_digest"], digest);
+            assert!(pending["result"]["receipt"].is_null());
+            let replay = call(
+                runtime,
+                json!({
+                    "method":"managed_mcps.diagnostic.start",
+                    "params":{"diagnostic_id":id,"approved":true}
+                }),
+            )
+            .unwrap();
+            assert!(replay.get("error").is_some(), "{replay}");
+
+            fs::write(work.join("release"), "").unwrap();
+            until(|| receipt()["result"]["receipt"]["outcome"] == json!("enumerated"));
+            drop(stop_on_drop);
+            runner.join().unwrap().unwrap();
+        });
+
+        let store = Store::open(&runtime.join("baton.sqlite3")).unwrap();
+        assert!(store
+            .get_managed_mcp_diagnostic(&id)
+            .unwrap()
+            .receipt
+            .unwrap()
+            .verified());
+        assert!(!store.has_unresolved_managed_mcp_diagnostic().unwrap());
     }
 }
