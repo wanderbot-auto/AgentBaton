@@ -49,6 +49,8 @@ use owned_stop::{CompletedTurnProof, RetainedReceipt};
 mod connection_probe;
 #[path = "managed_creation_recovery.rs"]
 mod managed_creation_recovery;
+#[path = "sessions_mcp_evidence.rs"]
+mod mcp_evidence;
 pub use managed_creation_recovery::{
     BindingRecoveryOutcome, NoNewExecution, RecoveryConnection, RecoveryOutcome,
 };
@@ -2560,13 +2562,19 @@ impl Supervisor {
                 Ok(Outcome::Update(id, update)) => {
                     let mut s = store.get_session(&id)?;
                     let tx = store.conn.transaction().map_err(db_error)?;
-                    save_session(
-                        &tx,
-                        &mut s,
-                        "session.update",
-                        json!({"update":update}),
-                        "provider_runtime",
-                    )?;
+                    if update.get("mcp_observation").is_some() {
+                        if self.workers.contains_key(&id) {
+                            mcp_evidence::persist(&tx, &mut s, update)?;
+                        }
+                    } else {
+                        save_session(
+                            &tx,
+                            &mut s,
+                            "session.update",
+                            json!({"update":update}),
+                            "provider_runtime",
+                        )?;
+                    }
                     tx.commit().map_err(db_error)?;
                 }
                 Ok(Outcome::GoalTurn { id, ticket, state }) => {
@@ -2738,8 +2746,9 @@ impl WorkerLaunch {
         configuration: Option<Value>,
         prelaunch_ms: u64,
         duration: Duration,
-        authority: managed_mcps::ManagedMcpLaunch,
+        mut authority: managed_mcps::ManagedMcpLaunch,
     ) -> Self {
+        authority.observation_scope = None;
         Self {
             route,
             installation,
@@ -3096,8 +3105,15 @@ fn run_worker_inner(
         if !planning_updates_valid {
             break "planning_capture_incomplete";
         }
+        let scope = managed_mcp
+            .observation_scope
+            .as_ref()
+            .filter(|_| route == ProtocolRoute::CodexAppServer);
         for update in updates {
-            if !notify(Outcome::Update(id.clone(), json!(update))) {
+            let Some(update) = mcp_evidence::project_update(update, &id, &native, scope) else {
+                continue;
+            };
+            if !notify(Outcome::Update(id.clone(), update)) {
                 process.terminate();
                 notify(Outcome::Failure(id.clone(), "event_backpressure".into()));
                 return WorkerReceipt {

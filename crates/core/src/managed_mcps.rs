@@ -532,6 +532,7 @@ pub(crate) struct ManagedMcpLaunch {
     environment: BTreeMap<OsString, OsString>,
     configuration: Option<(PathBuf, String)>,
     server: Option<(String, Value)>,
+    pub(super) observation_scope: Option<super::mcp_evidence::ObservationScope>,
     #[cfg(test)]
     cancel_after_verify: Option<Arc<AtomicBool>>,
 }
@@ -547,13 +548,15 @@ impl ManagedMcpLaunch {
         {
             return Err(changed());
         }
-        let server = summary(plan)?
+        let summary = summary(plan)?;
+        let server = summary
+            .as_ref()
             .map(|s| {
                 let binding = source_binding(&s.executable)?;
                 if binding["executable_sha256"] != s.executable_sha256 {
                     return Err(changed());
                 }
-                Ok((s.executable, binding))
+                Ok((s.executable.clone(), binding))
             })
             .transpose()?;
         let configuration = if plan.provider() == agentbaton_config::runtime::RuntimeProvider::Codex
@@ -575,6 +578,11 @@ impl ManagedMcpLaunch {
             environment: snapshot.environment(),
             configuration,
             server,
+            observation_scope: summary.map(|server| super::mcp_evidence::ObservationScope {
+                snapshot: snapshot.descriptor(),
+                server: server.name,
+                enabled_tools: server.enabled_tools,
+            }),
             #[cfg(test)]
             cancel_after_verify: None,
         })
@@ -619,6 +627,7 @@ impl ManagedMcpLaunch {
             environment: BTreeMap::new(),
             configuration: None,
             server: None,
+            observation_scope: None,
             cancel_after_verify: None,
         }
     }
