@@ -7,7 +7,7 @@ import {connectionDiagnosticMessages} from './connection-diagnostics-i18n';
 import {connectionMeetsFloor} from './connection-diagnostics-api';
 import type { Language } from './i18n';
 
-export function Connections({ language, connected, compact = false }: { language: Language; connected: boolean; compact?: boolean }) {
+export function Connections({ language, connected, compact = false, workspace = false }: { language: Language; connected: boolean; compact?: boolean; workspace?: boolean }) {
   const t = sessionMessages[language];
   const diagnostic = connectionDiagnosticMessages[language];
   const copy = language === 'zh'
@@ -79,11 +79,19 @@ export function Connections({ language, connected, compact = false }: { language
       setError((e instanceof Error ? e.message : String(e)) + ((e instanceof DaemonError && e.sideEffectState === 'unknown') || unresolvedImports.current.has(fingerprint) ? ` ${t.uncertain}` : ''));
     } finally { setBusy(false); }
   }
-  return <section aria-labelledby="connections-title">
-    <div className="section-heading"><h2 id="connections-title">{t.connections}</h2><button onClick={() => void refresh()} disabled={!connected || busy}>{t.refreshConnections}</button></div>
+  const registration = useRef<HTMLDetailsElement>(null);
+  const addAction = useRef<HTMLButtonElement>(null);
+  return <section aria-labelledby="connections-title" className={workspace ? "workspace-capability" : undefined}>
+    <div className="section-heading"><h2 id="connections-title">{t.connections}</h2><button onClick={() => void refresh()} disabled={!connected || busy}>{t.refreshConnections}</button>{workspace && <button ref={addAction} type="button" className="primary" disabled={!connected} onClick={() => {
+      if (!registration.current) return;
+      registration.current.open = true;
+      registration.current.querySelector('summary')?.focus();
+    }}>{copy.add}</button>}</div>
     {error && <div className="error" role="alert"><strong>{t.error}</strong><p>{error}</p></div>}
     {!connected && <p>{t.unavailable}</p>}
-    <details className="connection-registration secondary-section" open={!compact || undefined}><summary>{compact ? copy.add : t.register}</summary><form className="connection-form" onSubmit={register}>
+    <details ref={registration} className="connection-registration secondary-section workspace-capability-form" open={!compact || undefined}><summary onClick={workspace ? () => addAction.current?.focus() : undefined}>
+        {workspace ? language === 'zh' ? '收起表单' : 'Collapse form' : compact ? copy.add : t.register}
+      </summary><form className="connection-form" onSubmit={register}>
       <label htmlFor="connection-name">{t.label}</label><input id="connection-name" value={name} onChange={event => setName(event.target.value)} maxLength={128} disabled={busy} required />
       <label htmlFor="connection-executable">{t.executable}</label><input id="connection-executable" value={executable} onChange={event => setExecutable(event.target.value)} maxLength={4096} disabled={busy} required />
       <label htmlFor="connection-route">{t.route}</label><select id="connection-route" value={provider} onChange={event => { setProvider(event.target.value as ProviderChoice); setConfigurationMode('default'); setConfigurationFile(''); }} disabled={busy}><option value="custom_acp">Custom ACP</option><option value="codex">Codex App Server</option><option value="qoder">Qoder ACP</option><option value="claude_code">Claude Agent ACP adapter</option></select>
@@ -101,7 +109,7 @@ export function Connections({ language, connected, compact = false }: { language
       const observed = probe ? new Date(probe.observed_at_unix_ms) : null;
       const status = connection.probe_state === 'pending' ? t.connecting : t[connection.probe_state] ?? t.unknown;
       return <li key={connection.id}>
-        <div className="section-heading"><strong>{connection.name}</strong><span className="task-state">{status}</span></div>
+        <div className="section-heading"><strong>{connection.name}</strong><span className={`task-state state-${connection.probe_state}`}>{workspace && <span className="status-dot" />}{status}</span></div>
         <div className="task-facts">
           <span>{diagnostic.historicalProbe}</span>{observed && Number.isFinite(observed.getTime()) && <time dateTime={observed.toISOString()}>{shortTime.format(observed)}</time>}
           {connection.probe_state === 'failed' && <span>{probe?.exit_code != null ? `${copy.exit} ${probe.exit_code}` : copy.probeFailed}</span>}

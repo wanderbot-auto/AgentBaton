@@ -14,8 +14,8 @@ function intentRecoveryBinding(intent:Intent):RecoveryBinding {return {kind:'man
 function applyRecovery(uiState:ReturnType<typeof createManagedSkillUiState>,status:RecoveryStatus){const captured=uiState.pending;if(!captured||status.state==='unresolved'||recoveryBindingKey(intentRecoveryBinding(captured))!==recoveryBindingKey(status.binding))return;uiState.recovered=status;uiState.pending=null;for(const listener of uiState.listeners)listener();}
 const saved=createManagedSkillUiState();
 subscribeRecoveryTerminals(status=>applyRecovery(saved,status));
-type Props={language:Language;connected:boolean;uiState?:ReturnType<typeof createManagedSkillUiState>};
-export function ManagedSkills({language,connected,uiState=saved}:Props){
+type Props={language:Language;connected:boolean;workspace?:boolean;uiState?:ReturnType<typeof createManagedSkillUiState>};
+export function ManagedSkills({language,connected,workspace=false,uiState=saved}:Props){
  const t=managedSkillMessages[language],[connections,setConnections]=useState<NamedConnection[]>([]),[profiles,setProfiles]=useState<ManagedSkillProfile[]>([]),[unavailable,setUnavailable]=useState<ManagedSkillCatalog['unavailable']>([]),[baseId,setBaseId]=useState(''),[name,setName]=useState(''),[operation,setOperation]=useState<'replace'|'remove'>('replace'),[folder,setFolder]=useState(''),[preview,setPreview]=useState<{value:ManagedSkillPreview;request:ManagedSkillRequest;base:string;epoch:number;connection:NamedConnection}|null>(null),[ack,setAck]=useState(false),[loading,setLoading]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(''),[tick,setTick]=useState(0),[,render]=useState(0);
  const baseConnection=connections.find(c=>c.id===baseId),baseProfile=profiles.find(p=>p.connection_id===baseId),fingerprint=JSON.stringify([baseConnection,baseProfile,name,operation,folder,connected]),current=useRef(fingerprint),epoch=useRef(0),listSequence=useRef(0),mounted=useRef(false),readLock=useRef(false),connectedRef=useRef(connected);if(current.current!==fingerprint){current.current=fingerprint;++epoch.current;}connectedRef.current=connected;
  const notify=()=>{for(const listener of uiState.listeners)listener();};
@@ -29,14 +29,19 @@ export function ManagedSkills({language,connected,uiState=saved}:Props){
  async function create(){if(!connectedRef.current||!ready||!preview||!ack||preview.base!==current.current||preview.epoch!==epoch.current||readLock.current||uiState.pending)return;const captured:Intent={selection:{request:structuredClone(preview.request),expected_preview_digest:preview.value.preview_digest},preview:structuredClone(preview.value),base:structuredClone(preview.connection),key:crypto.randomUUID(),inFlight:true};uiState.pending=captured;notify();setAck(false);setError('');try{const receipt=await managedSkillsApi.create(captured.selection,captured.preview,captured.base,captured.key);record(receipt,captured);}catch(e){if(e instanceof DaemonError&&e.code!=='OUTCOME_UNKNOWN'&&['none','not_started'].includes(e.sideEffectState))if(uiState.pending===captured)uiState.pending=null;if(mounted.current)setError(t.error);}finally{captured.inFlight=false;notify();if(mounted.current){setPreview(null);setTick(n=>n+1);}}}
  async function reconcile(){const captured=uiState.pending;if(!connected||!captured||captured.inFlight||readLock.current)return;captured.inFlight=true;notify();readLock.current=true;setLoading(true);setError('');try{const receipt=await managedSkillsApi.find(captured.selection,captured.preview,captured.base,captured.key);if(receipt){record(receipt,captured);if(mounted.current)setTick(n=>n+1);}else{const status=await recoveryCenterApi.status(intentRecoveryBinding(captured));if(uiState.pending!==captured)return;if(status.state==='unresolved'){if(mounted.current)setError(t.notFound);}else{publishRecoveryTerminal(status);applyRecovery(uiState,status);if(mounted.current)setTick(n=>n+1);}}}catch{if(mounted.current)setError(t.error);}finally{captured.inFlight=false;notify();readLock.current=false;if(mounted.current)setLoading(false);}}
  const editor=useRef<HTMLDetailsElement>(null);
+  const addAction = useRef<HTMLButtonElement>(null);
  const copy = language === 'zh'
    ? { add: '添加 Skill', manage: '配置', configured: '已配置', details: '配置与生效证据', formHelp: '配置限制', empty: '暂无托管 Skill。' }
    : { add: 'Add Skill', manage: 'Configure', configured: 'Configured', details: 'Configuration and runtime evidence', formHelp: 'Configuration limits', empty: 'No managed Skill configured.' };
  const reviewed=preview?.base===fingerprint&&preview.epoch===epoch.current&&ready&&connected;const receipt=uiState.receipt;
  const installed = profiles.filter(profile => profile.managed_skill);
  const status = sessionMessages[language];
- return <section aria-label={t.title}>
-  <div className="section-heading"><h2>{t.title}</h2><button type="button" disabled={!connected} onClick={() => { edit(); setReady(false); setTick(n => n + 1); }}>{t.refresh}</button></div>
+ return <section aria-label={t.title} className={workspace ? "workspace-capability" : undefined}>
+  <div className="section-heading"><h2>{t.title}</h2><button type="button" disabled={!connected} onClick={() => { edit(); setReady(false); setTick(n => n + 1); }}>{t.refresh}</button>{workspace && <button ref={addAction} type="button" className="primary" disabled={!connected} onClick={() => {
+    if (!editor.current) return;
+    editor.current.open = true;
+    editor.current.querySelector('summary')?.focus();
+  }}>{copy.add}</button>}</div>
   {error && <p role="alert">{error}</p>}
   {uiState.pending && <div role="status"><p>{t.unknown}</p><button type="button" disabled={!connected || uiState.pending.inFlight || loading} onClick={() => void reconcile()}>{t.reconcile}</button></div>}
   {uiState.recovered && <p role="status">{uiState.recovered.state === 'confirmed' ? recoveryCenterMessages[language].confirmed : recoveryCenterMessages[language].abandoned}{uiState.recovered.connection && <> · {uiState.recovered.connection.name}</>}</p>}
@@ -46,7 +51,7 @@ export function ManagedSkills({language,connected,uiState=saved}:Props){
     const connection = connections.find(record => record.id === profile.connection_id);
     const item = profile.managed_skill!;
     return <li key={profile.connection_id}>
-      <div className="section-heading"><strong>{item.name}</strong><span className="task-state">{connection?.probe_state === 'pending' ? status.connecting : connection ? status[connection.probe_state] : status.unknown}</span></div>
+      <div className="section-heading"><strong>{item.name}</strong><span className={`task-state state-${connection?.probe_state ?? "unknown"}`}>{workspace && <span className="status-dot" />}{connection?.probe_state === 'pending' ? status.connecting : connection ? status[connection.probe_state] : status.unknown}</span></div>
       <p><span>{connection?.name} · {copy.configured}</span></p>
       <button type="button" disabled={!ready || !connected || connection?.probe_state !== 'ready'} onClick={() => {
         edit(); setBaseId(profile.connection_id); setOperation('replace');
@@ -60,8 +65,17 @@ export function ManagedSkills({language,connected,uiState=saved}:Props){
     </li>;
   })}</ul>
   {unavailable.map(item => <details key={item.connection_id}><summary>{item.name}: {t.unavailable}</summary><code>{item.code}</code></details>)}
-  <details ref={editor} className="secondary-section"><summary>{copy.add}</summary>
-    <label>{t.base}<select value={baseId} disabled={!connected||!ready} onChange={e=>{edit();setBaseId(e.target.value);}}><option value="">{t.choose}</option>{profiles.map(p=>{const c=connections.find(c=>c.id===p.connection_id)!;return <option key={p.connection_id} value={p.connection_id} disabled={c.probe_state!=='ready'}>{c.name} · {c.probe_state}</option>;})}</select></label><label>{t.name}<input value={name} maxLength={128} onChange={e=>{edit();setName(e.target.value);}}/></label><label>{t.action}<select value={operation} onChange={e=>{edit();setOperation(e.target.value as 'replace'|'remove');}}><option value="replace">{t.replace}</option><option value="remove" disabled={!baseProfile?.managed_skill}>{t.remove}</option></select></label>{operation==='replace'&&<label>{t.folder}<input value={folder} maxLength={4096} onChange={e=>{edit();setFolder(e.target.value);}}/></label>}{operation==='remove'&&!baseProfile?.managed_skill&&<p>{t.removeUnavailable}</p>}<details><summary>{copy.formHelp}</summary><p>{t.help}</p><p>{t.limits}</p>{!reviewed && <p>{t.secretHelp}</p>}</details><button type="button" disabled={!eligible||loading||!!uiState.pending} onClick={()=>void prepare()}>{t.preview}</button>
+  <details ref={editor} className="secondary-section workspace-capability-form"><summary onClick={workspace ? () => addAction.current?.focus() : undefined}>
+      {workspace ? language === 'zh' ? '收起表单' : 'Collapse form' : copy.add}
+    </summary>
+    <div className="workspace-capability-fields">
+      <label>{t.base}<select value={baseId} disabled={!connected||!ready} onChange={e=>{edit();setBaseId(e.target.value);}}><option value="">{t.choose}</option>{profiles.map(p=>{const c=connections.find(c=>c.id===p.connection_id)!;return <option key={p.connection_id} value={p.connection_id} disabled={c.probe_state!=='ready'}>{c.name} · {c.probe_state}</option>;})}</select></label>
+      <label>{t.name}<input value={name} maxLength={128} onChange={e=>{edit();setName(e.target.value);}}/></label>
+      <label>{t.action}<select value={operation} onChange={e=>{edit();setOperation(e.target.value as 'replace'|'remove');}}><option value="replace">{t.replace}</option><option value="remove" disabled={!baseProfile?.managed_skill}>{t.remove}</option></select></label>
+      {operation==='replace'&&
+      <label className="workspace-wide-field">{t.folder}<input value={folder} maxLength={4096} onChange={e=>{edit();setFolder(e.target.value);}}/></label>}
+    </div>
+    {operation==='remove'&&!baseProfile?.managed_skill&&<p>{t.removeUnavailable}</p>}<details><summary>{copy.formHelp}</summary><p>{t.help}</p><p>{t.limits}</p>{!reviewed && <p>{t.secretHelp}</p>}</details><button type="button" disabled={!eligible||loading||!!uiState.pending} onClick={()=>void prepare()}>{t.preview}</button>
  {reviewed&&preview&&<><h3>{t.before}</h3><p>{preview.value.base.managed_skill?.name??t.none}</p>{preview.value.base.managed_skill&&<p>{preview.value.base.managed_skill.sha256}</p>}<h3>{t.after}</h3><p>{preview.value.skill?.name??t.none}</p>{preview.value.skill&&<><p>{preview.value.skill.description}</p><p>{t.source}: {preview.value.source_folder}</p><p>{t.hash}: {preview.value.skill.sha256} · {t.bytes}: {preview.value.skill.instruction_bytes}</p><label>{t.body}<textarea readOnly rows={12} value={preview.value.instruction??''}/></label></>}<p>{t.policy}: {preview.value.base.sandbox_mode} / {preview.value.base.approval_policy}</p><p>{t.unchanged}</p><p>{t.native}</p><p>{t.secretHelp}</p><label><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>{t.review}</label><button type="button" disabled={!ack||!!uiState.pending||loading} onClick={()=>void create()}>{t.create}</button></>}
   </details>
  </section>;
