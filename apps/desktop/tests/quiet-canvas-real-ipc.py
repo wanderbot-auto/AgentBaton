@@ -434,7 +434,7 @@ def main():
                     expect(settings.get_by_role('button', name=retired, exact=True)).to_have_count(0)
                 expect(general).to_have_attribute('aria-pressed', 'true')
                 configuration_image = output / 'configuration-general.png'
-                page.screenshot(path=str(configuration_image))
+                page.screenshot(path=str(configuration_image), animations='disabled')
                 report['screenshots'].append(str(configuration_image))
                 page.keyboard.press('Tab')
                 expect(general).to_be_focused()

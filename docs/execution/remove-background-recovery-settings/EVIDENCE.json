@@ -1,0 +1,38 @@
+{
+  "base": "02f56c78619df2ee7316c14fde57daebafe2fbc3",
+  "product_commit": "afdae29fc4cc0ff172993abf656c074b901e5dc8",
+  "local_product_commit": "e705486769b9b4cc09fae04c3d804069a08f7785",
+  "environment": {
+    "macOS": "26.6.1",
+    "arch": "arm64",
+    "browser": "149.0.7827.55"
+  },
+  "frontend": {
+    "build": "passed",
+    "test_files": 111,
+    "tests_passed": 1578
+  },
+  "native_library": {
+    "command": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-smoke,custom-protocol --lib -- --test-threads=1",
+    "tests_passed": 170,
+    "subprocess_only": 2
+  },
+  "browser_private_daemon": {
+    "transport": "CDP",
+    "checks": 39,
+    "screenshots": 27,
+    "report_sha256": "c11fdf70e327284c8ee447ac604b757a4fda219215fcb0700577599e91ff4a7b"
+  },
+  "browser_live_dev": {
+    "task_count": 6,
+    "settings": [
+      "常规",
+      "主机"
+    ],
+    "focus": "verified",
+    "report_sha256": "dc79026fd2b8b701c81df27fdbea913e0e0e6b8e6e2890ff4b6e11467fbfd305"
+  },
+  "environments_written": [
+    "private generated browser daemon instance"
+  ]
+}
