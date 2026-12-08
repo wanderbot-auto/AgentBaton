@@ -1,0 +1,26 @@
+{
+  "audit_date": "2026-12-08",
+  "repository": "wanderbot-auto/AgentBaton",
+  "existing_worktrees_scanned": 284,
+  "git_visible_dirty_worktrees": 0,
+  "verified_remote_refs": {
+    "main": "cfbecdbb791359a321686f7c60c5c37e38a60486",
+    "collab/single-workspace": "f22ea08302b5d96def78c3966cfabf60f9387d69",
+    "collab/workspace-themes": "02f56c78619df2ee7316c14fde57daebafe2fbc3",
+    "collab/remove-background-recovery-settings": "f48a0e6a85e14b0784f9b1372b5c88510152ad0e",
+    "collab/capability-p0-integration": "5355ece591f3f785cdfc8237c011ccfee4acd939",
+    "collab/capability-mcp-auto-diagnostics": "a6ce3ad18d9a24dc4c821ffe25d8c5b9d57d912f",
+    "collab/acceptance-multi-scenario": "c33ba4f308e8cc359f0215830a5abac70817d899"
+  },
+  "local_ui_refinement": {
+    "commit": "31ecf8d2a783f596e35026edb8bc6d80c60422aa",
+    "tree": "71820c6dfeef9db7a21c626f2c69b5dddc6f2c52",
+    "same_tree_as_remote_pr": 46
+  },
+  "checked": [
+    "git worktree list and read-only Git status for each existing worktree",
+    "remote branch heads and GitHub PR state",
+    "main and PRs 44 through 47 are ancestors of the PR 48 head",
+    "patch equivalence of local capability and settings subbranches"
+  ]
+}
